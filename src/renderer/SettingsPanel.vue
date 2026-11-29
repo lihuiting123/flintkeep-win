@@ -4,6 +4,7 @@ import FieldSchemaPanel from './FieldSchemaPanel.vue';
 import { uiMode, uiTheme, uiTemplate } from './ui/appearance';
 import { sideIcon } from './ui/icons';
 import { openExternal } from './open-external';
+import { copyText } from './clipboard';
 import { lang, useT } from './ui/i18n';
 import { typeLabel as schemaTypeLabel, fieldNameLabel } from '../core/schema';
 
@@ -159,16 +160,13 @@ async function disableSk() {
   }
 }
 
-function copySk() {
+async function copySk() {
   if (!skNew.value) return;
-  navigator.clipboard
-    ?.writeText(skNew.value.secretKey)
-    .then(() => {
-      skMsg.value = tr('set.sk.copied');
-    })
-    .catch(() => {
-      /* 剪贴板不可用：用户可直接从输入框选中复制 */
-    });
+  skMsg.value = '';
+  skErr.value = '';
+  // 统一入口：Electron 里渲染进程没有 clipboard-write 权限，失败要明确提示（SK 只显示一次）
+  if (await copyText(skNew.value.secretKey)) skMsg.value = tr('set.sk.copied');
+  else skErr.value = tr('msg.clipFail');
 }
 
 /** 确认已保存：收起明文，避免长期挂在屏幕上 */
@@ -290,16 +288,13 @@ async function revokeToken(id: string) {
     tokErr.value = e.message || tr('set.err.request');
   }
 }
-function copyToken() {
+async function copyToken() {
   if (!tokNew.value) return;
-  navigator.clipboard
-    ?.writeText(tokNew.value.token)
-    .then(() => {
-      tokMsg.value = tr('set.tok.copied');
-    })
-    .catch(() => {
-      /* 剪贴板不可用：用户可直接选中复制 */
-    });
+  tokMsg.value = '';
+  tokErr.value = '';
+  // 令牌明文只显示这一次，复制失败必须让用户看见，否则关掉就没了
+  if (await copyText(tokNew.value.token)) tokMsg.value = tr('set.tok.copied');
+  else tokErr.value = tr('msg.clipFail');
 }
 function dismissNewToken() {
   tokNew.value = null;
@@ -328,19 +323,13 @@ async function loadAgent() {
     agentInfo.value = null;
   }
 }
-function copyAgentEnv() {
+async function copyAgentEnv() {
   const cmd = agentInfo.value?.exportCommand;
   if (!cmd) return;
   agentMsg.value = '';
   agentErr.value = '';
-  navigator.clipboard
-    ?.writeText(cmd)
-    .then(() => {
-      agentMsg.value = tr('set.agent.copied');
-    })
-    .catch(() => {
-      /* 剪贴板不可用：用户可直接选中复制 */
-    });
+  if (await copyText(cmd)) agentMsg.value = tr('set.agent.copied');
+  else agentErr.value = tr('msg.clipFail');
 }
 
 // ===== AI 模型（资产管家）=====

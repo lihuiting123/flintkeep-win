@@ -133,6 +133,36 @@ describe('解锁与会话', () => {
     expect(list.body.some((a: any) => a.id === created.body.id)).toBe(true);
   });
 
+  it('设置 PUT 能落库三个安全字段（此前漏映射：响应 200 但值不变）', async () => {
+    // 单跑（vitest -t）会跳过前面的解锁用例：用例自己备会话，不依赖执行顺序
+    if (!session) {
+      const unlocked = await api('/api/unlock', { method: 'POST', auth: false, body: { passphrase: PP } });
+      session = unlocked.body.session || (unlocked.setCookie.match(/fk_sid=([^;]+)/) || [])[1] || '';
+    }
+    expect(!!session).toBe(true);
+
+    const put = await api('/api/settings', {
+      method: 'PUT',
+      body: { agentExposeSecrets: true, auditMaxMB: 12, auditKeepGenerations: 5 },
+    });
+    expect(put.status).toBe(200);
+    expect(put.body.settings.agentExposeSecrets).toBe(true);
+    expect(put.body.settings.auditMaxMB).toBe(12);
+    expect(put.body.settings.auditKeepGenerations).toBe(5);
+
+    // 只信响应体不够：漏映射时状态码也是 200，必须回读磁盘状态
+    const reread = await api('/api/settings');
+    expect(reread.body.settings.agentExposeSecrets).toBe(true);
+    expect(reread.body.settings.auditMaxMB).toBe(12);
+    expect(reread.body.settings.auditKeepGenerations).toBe(5);
+
+    // 还原，避免影响后续用例
+    await api('/api/settings', {
+      method: 'PUT',
+      body: { agentExposeSecrets: false, auditMaxMB: 5, auditKeepGenerations: 3 },
+    });
+  });
+
   it('活动心跳不挂会话时被拒（否则同机进程能让库永不自动锁）', async () => {
     expect((await api('/api/activity', { method: 'POST', auth: false })).status).toBe(401);
     expect((await api('/api/activity', { method: 'POST' })).status).toBe(200);

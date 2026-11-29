@@ -11,6 +11,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { uiTheme } from '../ui/appearance';
 import { typeUiColor } from '../ui/type-color';
 import { useT } from '../ui/i18n';
+import { copyText } from '../clipboard';
 
 /** 页面骨架文案：useT 内部读 lang，模板渲染时自动订阅语言变化 */
 const tr = useT();
@@ -250,13 +251,16 @@ function advanced() {
 
 const copied = ref('');
 async function copy(text: string, tag = '') {
-  try {
-    await navigator.clipboard.writeText(text);
-    copied.value = tag || text.slice(0, 12);
-    setTimeout(() => (copied.value = ''), 1200);
-  } catch {
-    /* 剪贴板不可用时不打断操作 */
+  // 统一入口：Electron 里渲染进程没有 clipboard-write 权限，必须走 preload 桥接
+  if (!(await copyText(text))) {
+    copied.value = 'fail';
+    setTimeout(() => {
+      if (copied.value === 'fail') copied.value = '';
+    }, 1600);
+    return;
   }
+  copied.value = tag || text.slice(0, 12);
+  setTimeout(() => (copied.value = ''), 1200);
 }
 
 const dueText = computed(() => {
@@ -514,7 +518,7 @@ const typeCount = computed(() => props.groups.reduce((n, g) => n + g.types.lengt
           <button
             class="act"
             @click="copy(detailFields.map((f) => `${fieldLabel(f.k)}: ${f.v}`).join('\n'), 'all')"
-          >{{ copied === 'all' ? tr('assets.btn.copied') : tr('assets.btn.copyAll') }}</button>
+          >{{ copied === 'all' ? tr('assets.btn.copied') : copied === 'fail' ? tr('assets.btn.copyFail') : tr('assets.btn.copyAll') }}</button>
           <span class="sp"></span>
           <button class="act danger" @click="emit('remove', sel)">{{ tr('assets.btn.delete') }}</button>
         </template>

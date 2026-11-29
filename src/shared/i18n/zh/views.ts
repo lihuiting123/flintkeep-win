@@ -1345,6 +1345,8 @@ export const views = {
   'ai.actionFailed': '失败：{msg}',
   'msg.providerSwitched': '已切换服务商，旧 API Key 已清除；请到「设置 → AI 模型」重新填写',
   'msg.clipCleared': '剪贴板中的敏感值已自动清空',
+  'msg.clipFail': '复制失败：剪贴板不可用，请手动选中复制',
+  'assets.btn.copyFail': '复制失败',
   'err.apiMissing': '接口不存在 —— 服务尚未重启。改了后端代码后需重启（Ctrl+C 再 npm run dev）',
   'err.request': '请求失败 HTTP {status}',
   'type.err.name': '请填写类型名称',

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, onUnmounted } from 'vue';
 import { useT } from './ui/i18n';
+import { copyText as writeClipboard } from './clipboard';
 
 const tr = useT();
 
@@ -144,21 +145,9 @@ const tempSudoCmd = computed(() => {
 });
 
 async function copyText(text: string, label = tr('mp.copyCmd')) {
-  try {
-    await navigator.clipboard.writeText(text);
-    toast(tr('mp.toast.copied', { label }));
-  } catch {
-    // 剪贴板 API 不可用时的兜底
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.style.position = 'fixed';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand('copy');
-    document.body.removeChild(ta);
-    toast(ok ? tr('mp.toast.copied', { label }) : tr('mp.toast.copyFail'));
-  }
+  // 统一入口：Electron 走 preload 桥接 → navigator.clipboard → execCommand，三层兜底
+  const ok = await writeClipboard(text);
+  toast(ok ? tr('mp.toast.copied', { label }) : tr('mp.toast.copyFail'));
 }
 const tipOpen = ref('');
 

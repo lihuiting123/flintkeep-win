@@ -31,6 +31,7 @@ import DocsView from './views/DocsView.vue';
 import StudioView from './views/StudioView.vue';
 import { uiMode, uiTheme, uiTemplate, sideOpen } from './ui/appearance';
 import { createApi } from './api-client';
+import { copyText, readClipboardText } from './clipboard';
 import { sideIcon } from './ui/icons';
 import { lang, useT, syncLangFromServer } from './ui/i18n';
 import { df } from '../shared/i18n';
@@ -2048,41 +2049,28 @@ function scheduleClipboardClear(k: string, text: string) {
   if (!isSecretField(k)) return;
   if (clipTimer) clearTimeout(clipTimer);
   clipTimer = window.setTimeout(async () => {
-    try {
-      const cur = await navigator.clipboard.readText();
-      if (cur === text) {
-        await navigator.clipboard.writeText('');
-        clipMsg.value = tr('msg.clipCleared');
-        setTimeout(() => (clipMsg.value = ''), 3000);
-      }
-    } catch {
-      /* 拿不到剪贴板读取权限时跳过清空 */
+    // 读剪贴板同样走统一入口：Electron 里渲染进程没有 clipboard-read 权限
+    if ((await readClipboardText()) === text) {
+      await copyText('');
+      clipMsg.value = tr('msg.clipCleared');
+      setTimeout(() => (clipMsg.value = ''), 3000);
     }
   }, 30_000);
 }
 async function copyValue(k: string, v: any) {
   const text = Array.isArray(v) ? v.join(', ') : v !== null && typeof v === 'object' ? JSON.stringify(v) : String(v);
-  try {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(text);
-    } else {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.style.position = 'fixed';
-      ta.style.opacity = '0';
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      document.body.removeChild(ta);
-    }
-    copiedKey.value = k;
-    scheduleClipboardClear(k, text);
-    setTimeout(() => {
-      if (copiedKey.value === k) copiedKey.value = '';
-    }, 1500);
-  } catch {
+  if (!(await copyText(text))) {
+    // 以前这里静默吞错，用户只看到「按钮点了没反应」；现在明确告知
     copiedKey.value = '';
+    clipMsg.value = tr('msg.clipFail');
+    setTimeout(() => (clipMsg.value = ''), 3000);
+    return;
   }
+  copiedKey.value = k;
+  scheduleClipboardClear(k, text);
+  setTimeout(() => {
+    if (copiedKey.value === k) copiedKey.value = '';
+  }, 1500);
 }
 
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { lang, useT } from './ui/i18n';
+import { copyText as writeClipboard } from './clipboard';
 import { zh } from '../shared/i18n/zh';
 
 const zhDict: Record<string, string> = zh as any;
@@ -94,7 +95,7 @@ const agentPrompt = computed(() => {
 项目目录：${setup.value.projectRoot}
 MCP 入口：${setup.value.mcpScript}
 数据目录：${setup.value.dataDir}
-连上后通过 tools/list 可看到全部工具（资产查询与取凭证、代理令牌、白名单同步、模型用量、项目启停等）。
+连上后用 tools/list 可看到当前可用工具（默认是 9 个任务入口：find / show / connect / manage / run_project / sync_whitelist / usage / note / backup）。
 
 启动参数（均为本机绝对路径，请勿改写或换成相对路径）：
   command: ${spec.command}
@@ -111,7 +112,9 @@ ${mcpJson.value}
 3. ${passHint}
 4. MCP 是 stdio 服务，不能弹窗输口令，口令只能通过 VAULT_PASSPHRASE 传入，且必须与我在应用里解锁燧垒的口令一致。配置只留在本机，不要提交到公开仓库，也不要在回复里复述口令。
 
-完成后告诉我：配置写到了哪里（或用了哪条命令）、要怎样重新加载（多数客户端需完全退出后重开才会加载新的 MCP 服务）；重新加载后请调用 list_assets 验证连接，并简述返回了哪几类资产。`;
+完成后告诉我：配置写到了哪里（或用了哪条命令）、要怎样重新加载（多数客户端需完全退出后重开才会加载新的 MCP 服务）；重新加载后请调用 find（不带参数即列出前 20 条）验证连接，并简述返回条数与其中几条的名字。
+
+如果找不到自己客户端的 MCP 配置文件：不要猜路径硬写，先告诉我客户端名称和版本，确认后再写——写错文件比不写更糟。`;
 });
 
 /** 英文界面下给 Agent 的说明（同一份内容，英文表述） */
@@ -126,7 +129,7 @@ Transport: stdio (the client spawns a child process and talks over stdin/stdout;
 Project directory: ${setup.value.projectRoot}
 MCP entry: ${setup.value.mcpScript}
 Data directory: ${setup.value.dataDir}
-Once connected, tools/list shows every tool (asset lookup and credential retrieval, proxy tokens, whitelist sync, model usage, project start/stop, ...).
+Once connected, tools/list shows the tools available to you (by default 9 task entries: find / show / connect / manage / run_project / sync_whitelist / usage / note / backup).
 
 Launch settings (absolute paths on this machine — do not rewrite them or use relative paths):
   command: ${spec.command}
@@ -143,19 +146,21 @@ Register it following your client's rules:
 3. ${passHint}
 4. MCP is a stdio service and cannot prompt for a passphrase; it can only arrive via VAULT_PASSPHRASE, and it must match the passphrase I use to unlock the vault in the app. Keep the config on this machine only, never commit it to a public repo, and never repeat the passphrase back to me.
 
-When done, tell me where the config was written (or which command you used), how to reload (most clients need a full quit and restart to pick up a new MCP server), and after reloading call list_assets to verify the connection and briefly list which asset types came back.`;
+When done, tell me where the config was written (or which command you used), how to reload (most clients need a full quit and restart to pick up a new MCP server), and after reloading call find (with no arguments it lists the first 20) to verify the connection, then briefly report how many came back and a couple of names.
+
+If you cannot locate your own MCP config file: do not guess a path and write it anyway — tell me your client name and version first. Writing the wrong file is worse than not writing at all.`;
 }
 
 async function copy(text: string, key: string) {
-  try {
-    await navigator.clipboard.writeText(text);
-    copied.value = key;
-    setTimeout(() => {
-      if (copied.value === key) copied.value = '';
-    }, 1600);
-  } catch {
+  // 统一入口：Electron 里渲染进程没有 clipboard-write 权限，必须走 preload 桥接
+  if (!(await writeClipboard(text))) {
     copied.value = 'fail';
+    return;
   }
+  copied.value = key;
+  setTimeout(() => {
+    if (copied.value === key) copied.value = '';
+  }, 1600);
 }
 
 onMounted(load);
@@ -213,7 +218,7 @@ onMounted(load);
         <ol>
           <li>{{ tr('mcp.way1.step1') }}</li>
           <li>{{ tr('mcp.way1.step2') }}</li>
-          <li>{{ tr('mcp.way1.step3a') }}<code>list_assets</code>{{ tr('mcp.way1.step3b') }}<code>flintkeep</code>{{ tr('mcp.way1.step3c') }}</li>
+          <li>{{ tr('mcp.way1.step3a') }}<code>find</code>{{ tr('mcp.way1.step3b') }}<code>flintkeep</code>{{ tr('mcp.way1.step3c') }}</li>
         </ol>
         <div class="acts">
           <button class="btn primary" @click="copy(agentPrompt, 'prompt')">

@@ -61,6 +61,9 @@ export default [
       'no-unused-vars': ['warn', { argsIgnorePattern: '^_' }],
       // 冒烟脚本里 `catch {}` 表示「失败即忽略」，是有意为之
       'no-empty': ['error', { allowEmptyCatch: true }],
+      // Electron 的沙箱 preload 只能是 CommonJS（官方 ESM 矩阵不支持沙箱内 ESM preload），
+      // `require('electron')` 是唯一正确写法，不是历史包袱
+      '@typescript-eslint/no-require-imports': 'off',
     },
   },
   {

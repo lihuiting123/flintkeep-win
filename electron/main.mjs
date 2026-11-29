@@ -9,7 +9,7 @@
  *
  * 正确做法：主进程只负责窗口，后端 server.ts 用独立子进程启动。
  */
-import { app, BrowserWindow, Tray, Menu, nativeImage, session, ipcMain, shell } from 'electron';
+import { app, BrowserWindow, Tray, Menu, nativeImage, session, ipcMain, shell, clipboard } from 'electron';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { spawn } from 'child_process';
@@ -24,6 +24,71 @@ const PORT = Number(process.env.PORT || 8787);
 const UI_PORT = Number(process.env.UI_PORT || 8790);
 /** 设为 1 可保留端口上已有的后端（例如你自己在另一个终端跑着 npm run dev） */
 const KEEP_EXISTING = process.env.KEEP_EXISTING_BACKEND === '1';
+
+/** 应用页面 origin：dev 走 Vite，安装版走内置后端 */
+const appOrigin = isDev ? `http://127.0.0.1:${UI_PORT}` : `http://127.0.0.1:${PORT}`;
+
+/**
+ * 只认精确 origin。
+ *
+ * 为什么不用 startsWith：`http://127.0.0.1:8787@evil.com` 的前缀能命中，
+ * 但 URL 解析出来的真正 origin 是 `evil.com` —— 窗口被导航到外站后仍带着对
+ * 127.0.0.1 的同源能力，等于把整库明文交给钓鱼页。
+ */
+function isAppOrigin(rawUrl) {
+  try {
+    return new URL(String(rawUrl || '')).origin === appOrigin;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * IPC 只注册一次。
+ *
+ * 以前写在 createWindow() 里，而 showMainWindow() 在窗口被销毁后会再次调 createWindow()，
+ * 第二次 ipcMain.handle 同一通道会抛「second handler」，窗口重建直接失败。
+ */
+let ipcRegistered = false;
+function registerIpc() {
+  if (ipcRegistered) return;
+  ipcRegistered = true;
+
+  ipcMain.handle('fk:openExternal', async (event, url) => {
+    if (!isAppOrigin(event.senderFrame?.url)) return false;
+    const target = String(url || '');
+    if (!/^https?:\/\//i.test(target)) return false;
+    try {
+      await shell.openExternal(target);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
+  // 剪贴板走主进程：渲染层不再需要 clipboard-write / clipboard-read 权限，
+  // 下面那条 setPermissionRequestHandler(() => cb(false)) 可以继续全拒，安全边界不放松。
+  ipcMain.handle('fk:clipboardWrite', async (event, text) => {
+    if (!isAppOrigin(event.senderFrame?.url)) return false;
+    const value = String(text ?? '');
+    if (value.length > 5 * 1024 * 1024) return false; // 5MB 上限，别把 IPC 当大对象通道
+    try {
+      await clipboard.writeText(value); // Electron 40+ 返回 Promise；旧版返回 void，await 都安全
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
+  ipcMain.handle('fk:clipboardRead', async (event) => {
+    if (!isAppOrigin(event.senderFrame?.url)) return '';
+    try {
+      return await clipboard.readText();
+    } catch {
+      return '';
+    }
+  });
+}
 
 /**
  * 托盘/窗口标题的文案表。
@@ -416,28 +481,17 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
-      // 只暴露 openExternal 一个能力（见 electron/preload.mjs）
-      preload: path.join(__dirname, 'preload.mjs'),
+      // 沙箱 preload 不支持 ESM，必须是 .cjs；能力见 electron/preload.cjs
+      preload: path.join(__dirname, 'preload.cjs'),
     },
   });
   win.once('ready-to-show', () => win.show()); // 就绪后再显示，避免白屏闪烁
   // 只允许留在本机应用页面：窗口被导航到外部站点后，仍带着对 127.0.0.1 的同源能力
-  const appOrigin = isDev ? `http://127.0.0.1:${UI_PORT}` : `http://127.0.0.1:${PORT}`;
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   win.webContents.on('will-navigate', (e, url) => {
-    if (!String(url).startsWith(appOrigin)) e.preventDefault();
+    if (!isAppOrigin(url)) e.preventDefault();
   });
-  // 外部链接：只允许 http/https，交给系统浏览器打开（渲染层走 preload 的 openExternal）
-  ipcMain.handle('fk:openExternal', async (_e, url) => {
-    const target = String(url || '');
-    if (!/^https?:\/\//i.test(target)) return false;
-    try {
-      await shell.openExternal(target);
-      return true;
-    } catch {
-      return false;
-    }
-  });
+  // 外部链接与剪贴板通道统一由 registerIpc() 注册（见文件上部），这里不再重复注册
   // 这个应用不需要摄像头/麦克风/通知等任何浏览器权限，一律拒绝
   try {
     session.defaultSession.setPermissionRequestHandler((_wc, _permission, cb) => cb(false));
@@ -488,6 +542,7 @@ app.whenReady().then(async () => {
       console.error('[electron] 后端未就绪：', e.message);
     }
   }
+  registerIpc();
   createWindow();
   createTray();
   // 托盘状态与设置的轮询：状态变了重建菜单，设置变了改变关窗行为

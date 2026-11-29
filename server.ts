@@ -21,7 +21,7 @@ import { FieldCatalogStore } from './src/core/field-catalog';
 import { FieldSchemaStore } from './src/core/field-schema';
 import { setLang, t } from './src/shared/i18n';
 import { AssetTypeStore } from './src/core/asset-types';
-import { SettingsStore } from './src/core/settings';
+import { SettingsStore, DEFAULT_SETTINGS, type AppSettings } from './src/core/settings';
 import { DailyBackup } from './src/core/backup';
 import { handleMyProjectsApi } from './src/core/project-api';
 import { startProbeLoop } from './src/core/project-probe';
@@ -62,6 +62,14 @@ const assetTypes = new AssetTypeStore(DATA_DIR);
 const columnConfig = new ColumnConfigStore(DATA_DIR);
 const aiUsage = new AiUsageStore(DATA_DIR);
 const settings = new SettingsStore(DATA_DIR);
+/**
+ * 设置 PUT 的可写字段，直接由 DEFAULT_SETTINGS 的键推导。
+ *
+ * 原来是手写对象字面量：新增 agentExposeSecrets / auditMaxMB / auditKeepGenerations 时漏了三行，
+ * 接口照样回 200、界面照样提示「已保存」，值其实没落库（开关自己弹回去）。
+ * 改成键集合驱动后，新增字段只要进 DEFAULT_SETTINGS 就自动可写；非法值仍由 SettingsStore.set 归一化。
+ */
+const SETTINGS_PUT_KEYS = Object.keys(DEFAULT_SETTINGS) as (keyof AppSettings)[];
 // 后端返回的错误信息跟随界面语言（settings.json 里的 lang，默认中文）
 setLang(settings.get().lang);
 const dailyBackup = new DailyBackup(DATA_DIR, 7);
@@ -317,18 +325,13 @@ function createHttpServer(): http.Server {
           });
         }
         const body = await readBody(req);
-        const next = settings.set({
-          closeAction: body?.closeAction,
-          autoLockMinutes: body?.autoLockMinutes,
-          agentPermission: body?.agentPermission,
-          allowLockedAccess: body?.allowLockedAccess,
-          allowAgentExec: body?.allowAgentExec,
-          proxyAllowHttp: body?.proxyAllowHttp,
-          dailyBackup: body?.dailyBackup,
-          mcpFullTools: body?.mcpFullTools,
-          sshAgent: body?.sshAgent,
-          lang: body?.lang,
-        });
+        const patch: Partial<AppSettings> = {};
+        for (const key of SETTINGS_PUT_KEYS) {
+          if (body && Object.prototype.hasOwnProperty.call(body, key)) {
+            (patch as Record<string, unknown>)[key] = body[key];
+          }
+        }
+        const next = settings.set(patch);
         // 开关切换即时生效：开了立刻起 socket，关了立刻撤（不必等下一次解锁）
         if (next.sshAgent) startSshAgent();
         else void stopSshAgent();

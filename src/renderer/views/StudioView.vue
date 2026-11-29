@@ -9,6 +9,7 @@ import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { uiScene } from '../ui/appearance';
 import { auditActionLabel, roleLabel, statusLabel, typeLabel } from '../../core/schema';
 import { lang, useT } from '../ui/i18n';
+import { copyText } from '../clipboard';
 
 const tr = useT();
 const emit = defineEmits<{ (e: 'edit-asset', asset: any): void; (e: 'new-asset', type: string): void }>();
@@ -337,8 +338,9 @@ async function sshTo(srv: any) {
     const r = await fetch('/api/ssh/issue', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ assetId: srv.id, ttl: 3600 }) }).then((x) => x.json());
     if (r?.token) {
       const cmd = `ssh -o StrictHostKeyChecking=no -p ${r.proxyPort} ${r.token}@${r.proxyHost}`;
-      try { await navigator.clipboard.writeText(cmd); } catch { /* 剪贴板不可用时忽略 */ }
-      toast(tr('studio.toast.sshIssued', { hint: r.targetHint }));
+      // 命令没复制成功就等于用户拿不到凭据，必须明确说出来，不能只提示签发成功
+      const copiedOk = await copyText(cmd);
+      toast(copiedOk ? tr('studio.toast.sshIssued', { hint: r.targetHint }) : tr('msg.clipFail'));
     } else toast(r?.error || tr('studio.toast.sshFail'));
   } catch (e: any) { toast(tr('studio.toast.sshFailMsg', { msg: e.message || String(e) })); }
 }

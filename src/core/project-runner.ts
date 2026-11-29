@@ -25,7 +25,20 @@ function spawnCmd(cwd: string, cmd: string, keepOpen: boolean, logFile: string) 
   const child = process.platform === 'win32'
     ? spawn('cmd.exe', [keepOpen ? '/k' : '/c', cmd], opts)
     : spawn('bash', ['-c', cmd], opts);
-  child.once('exit', () => { try { fs.closeSync(fd); } catch { /* ignore */ } });
+  // spawn 失败（cwd 不存在、命令找不到）时不会触发 exit，只在 error 里报错；
+  // 两个事件都挂上并加幂等标志，避免日志 fd 泄漏（反复启停会累积句柄）。
+  let fdClosed = false;
+  const closeFd = () => {
+    if (fdClosed) return;
+    fdClosed = true;
+    try {
+      fs.closeSync(fd);
+    } catch {
+      /* ignore */
+    }
+  };
+  child.once('exit', closeFd);
+  child.once('error', closeFd);
   child.unref();
   return child;
 }

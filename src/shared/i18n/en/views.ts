@@ -1393,6 +1393,8 @@ export const views = {
   'msg.providerSwitched':
     'Provider switched and the old API key was cleared; fill it in again under Settings → AI model',
   'msg.clipCleared': 'Sensitive value cleared from the clipboard',
+  'msg.clipFail': 'Copy failed: clipboard unavailable — select the text and copy it manually',
+  'assets.btn.copyFail': 'Copy failed',
   'err.apiMissing':
     'Endpoint not found — the service has not restarted. After changing backend code, restart it (Ctrl+C, then npm run dev)',
   'err.request': 'Request failed (HTTP {status})',
