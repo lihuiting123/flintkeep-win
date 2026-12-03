@@ -93,6 +93,7 @@ export const meta = {
   'meta.audit.get_server_connection': 'Agent read server connection {name}',
   'meta.audit.issue_ssh_access': 'Issued SSH access token {name}',
   'meta.audit.proxy_access': 'Agent accessed via proxy {name}',
+  'meta.audit.revoke_agent': 'Revoked agent proxy tokens {name}',
   'meta.audit.ai_usage_cli_bind': 'Bound CLI login',
   'meta.audit.ai_usage_cli_unbind': 'Unbound CLI login',
   'meta.audit.undo': 'Restored previous state {name}',

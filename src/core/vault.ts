@@ -1105,8 +1105,10 @@ export class Vault {
     fs.appendFileSync(this.auditPath, line + '\n');
   }
 
-  private audit(action: string, detail: Record<string, any>): void {
-    const entry = { ts: new Date().toISOString(), actor: this.actor, action, ...detail };
+  private audit(action: string, detail: Record<string, any>, actorOverride?: string): void {
+    const rest = { ...detail };
+    delete rest.actor; // detail 里的 actor 一律丢弃，防调用方伪造审计归属
+    const entry = { ts: new Date().toISOString(), actor: actorOverride || this.actor, action, ...rest };
     this.appendAuditLine(JSON.stringify(entry));
   }
 
@@ -1749,10 +1751,13 @@ export class Vault {
 
   // ===== Model B：代理注入访问 =====
 
-  /** 为某资产签发短期代理令牌（默认 1 小时），真实密钥不进令牌，Agent 只拿到令牌 + 代理基址 */
-  issueProxyToken(assetId: string, ttlSec = 3600): string {
+  /**
+   * 为某资产签发短期代理令牌（默认 1 小时），真实密钥不进令牌，Agent 只拿到令牌 + 代理基址。
+   * actor 记入令牌，代理校验时取出落审计——不传则台账里是 unknown。
+   */
+  issueProxyToken(assetId: string, ttlSec = 3600, actor?: string): string {
     if (!this.assets.has(assetId)) throw new Error('资产不存在');
-    return this.proxyMgr.issue(assetId, ttlSec);
+    return this.proxyMgr.issue(assetId, ttlSec, actor || this.actor);
   }
 
   /**
@@ -1775,7 +1780,7 @@ export class Vault {
       throw new Error('仅 server（机器档案，或其关联的 SSH 登录）与自带主机地址的 ssh_key（SSH 登录）支持 SSH 代理');
     }
     const dial = resolveSshTarget(this, a);
-    const token = this.proxyMgr.issue(assetId, ttlSec);
+    const token = this.proxyMgr.issue(assetId, ttlSec, this.actor);
     const proxyPort = Number(process.env.SSH_PROXY_PORT || 8789);
     this.audit('issue_ssh_access', { id: assetId, type: a.type, name: a.name, ttl: ttlSec });
     return {
@@ -1788,18 +1793,54 @@ export class Vault {
     };
   }
 
-  /** 代理服务用：解析令牌→返回对应资产（含真实密钥，仅服务端可见）；无效/过期返回 null */
-  resolveProxyAsset(token: string): Asset | null {
+  /** 代理服务用：解析令牌→返回对应资产（含真实密钥，仅服务端可见）与签发方；无效/过期返回 null */
+  resolveProxyAsset(token: string): { asset: Asset; actor: string } | null {
     if (this.locked) return null;
-    const assetId = this.proxyMgr.resolve(token);
-    if (!assetId) return null;
-    return this.assets.get(assetId) || null;
+    const rec = this.proxyMgr.resolve(token);
+    if (!rec) return null;
+    const asset = this.assets.get(rec.assetId);
+    if (!asset) return null;
+    return { asset, actor: rec.actor };
   }
 
-  /** 记录一次代理访问（审计 Model B 使用） */
-  logProxyAccess(assetId: string, sub: string): void {
+  /**
+   * 记录一次代理访问（审计 Model B）。
+   * status / ms / upBytes / downBytes 让「这次云 API 调用成没成」能从台账回答；
+   * actor 由代理从令牌解出后传入（可信来源），detail 里的同名键会被 audit 丢弃。
+   */
+  logProxyAccess(
+    assetId: string,
+    sub: string,
+    info: { actor?: string; status?: number; ms?: number; upBytes?: number; downBytes?: number } = {}
+  ): void {
     const a = this.assets.get(assetId);
-    this.audit('proxy_access', { id: assetId, type: a?.type, name: a?.name, path: sub, model: 'B' });
+    this.audit(
+      'proxy_access',
+      {
+        id: assetId,
+        type: a?.type,
+        name: a?.name,
+        path: sub,
+        model: 'B',
+        status: info.status,
+        ms: info.ms,
+        upBytes: info.upBytes,
+        downBytes: info.downBytes,
+      },
+      info.actor
+    );
+  }
+
+  /** 撤销某个 Agent 名下所有代理令牌（设置页「断开这个 Agent」）；返回删掉的条数 */
+  revokeAgentTokens(actor: string): number {
+    const n = this.proxyMgr.revokeActor(actor);
+    if (n > 0) this.audit('revoke_agent', { name: actor, tokens: n });
+    return n;
+  }
+
+  /** 当前活跃代理令牌按 Agent 汇总（只有元数据，不含令牌本身） */
+  activeAgents(): { actor: string; tokens: number; expiresAt: number }[] {
+    return this.proxyMgr.activeActors();
   }
 
   /** 返回已过轮换周期、需要换密的资产（元数据，不含敏感字段） */

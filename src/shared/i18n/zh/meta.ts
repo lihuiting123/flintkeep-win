@@ -93,6 +93,7 @@ export const meta = {
   'meta.audit.get_server_connection': 'Agent 获取服务器连接信息{name}',
   'meta.audit.issue_ssh_access': '签发 SSH 访问令牌{name}',
   'meta.audit.proxy_access': 'Agent 经代理访问{name}',
+  'meta.audit.revoke_agent': '撤销 Agent 代理令牌{name}',
   'meta.audit.ai_usage_cli_bind': '绑定 CLI 登录',
   'meta.audit.ai_usage_cli_unbind': '解绑 CLI 登录',
   'meta.audit.undo': '恢复操作{name}',

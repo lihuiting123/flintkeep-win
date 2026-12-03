@@ -129,16 +129,20 @@ export class SshProxyServer {
   private handleClient(client: any) {
     let asset: Asset | null = null;
     let token = '';
+    // 令牌里带着签发方（MCP 客户端名），落审计时用它替换掉 unknown
+    let actor = 'unknown';
 
     client.on('authentication', (ctx: AuthContext) => {
       token = ctx.username || '';
-      const a = this.vault.resolveProxyAsset(token);
+      const rec = this.vault.resolveProxyAsset(token);
+      const a = rec?.asset;
       // server（机器档案）或自带主机地址的 ssh_key（独立登录）都可经堡垒拨号
       if (!a || (a.type !== 'server' && a.type !== 'ssh_key')) {
         ctx.reject();
         return;
       }
       // 令牌已校验；接受任意认证方法（密码/无密码均可），真实认证在上游完成
+      actor = rec?.actor || 'unknown';
       asset = a;
       ctx.accept();
     });
@@ -149,7 +153,7 @@ export class SshProxyServer {
         return;
       }
       const serverAsset = asset;
-      this.vault.logProxyAccess(serverAsset.id, 'ssh-session');
+      this.vault.logProxyAccess(serverAsset.id, 'ssh-session', { actor });
 
       client.on('session', (accept: () => Session, _reject: () => void) => {
         const session = accept();

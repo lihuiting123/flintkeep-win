@@ -154,7 +154,7 @@ export async function handleSecurityRoutes(ctx: SecurityRouteCtx): Promise<boole
     if (action !== 'proxy') return reply(400, { error: 'action 只支持 proxy / ssh', code: 'usage' });
     if (!AccessTokenStore.capAllows(rec, 'proxy')) return reply(403, { error: '令牌没有 proxy 能力', code: 'token.cap' });
     try {
-      const token = v.issueProxyToken(asset.id, ttl);
+      const token = v.issueProxyToken(asset.id, ttl, `token:${rec.name || rec.id}`);
       const port = process.env.PROXY_PORT || (Number(process.env.PORT || 8787) + 1);
       const base = process.env.PROXY_BASE || `http://127.0.0.1:${port}`;
       store.touch(rec.id, from);

@@ -119,7 +119,7 @@ export async function handleOpsRoutes(ctx: RouteCtx): Promise<boolean> {
     const body = await readBody(req);
     if (!body.assetId) return reply(400, { error: '缺少 assetId' });
     try {
-      const token = v.issueProxyToken(body.assetId, body.ttl || 3600);
+      const token = v.issueProxyToken(body.assetId, body.ttl || 3600, body.actor || 'user');
       return reply(200, { proxyBase: `http://127.0.0.1:${proxyPort}`, token, ttl: body.ttl || 3600 });
     } catch (e) {
       return reply(400, { error: (e as Error).message });

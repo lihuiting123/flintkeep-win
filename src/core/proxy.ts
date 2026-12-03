@@ -12,33 +12,49 @@ import { tc3RequestHeaders } from './tcloud';
  * 采用文件级存储（proxy_tokens.jsonl），使 MCP 进程与 REST 代理进程共享校验，
  * 短 TTL（默认 1 小时）过期即失效；resolve 时顺带清理过期项。
  */
+/** 令牌记录：actor 可选，仅作为「谁签发的」标识，不含任何密钥 */
+type ProxyTokenRec = { token: string; assetId: string; actor?: string; expiresAt: number };
+
 export class ProxyManager {
   private file: string;
   constructor(dataDir: string) {
     this.file = path.join(dataDir, 'proxy_tokens.jsonl');
   }
-  private read(): { token: string; assetId: string; expiresAt: number }[] {
+  private read(): ProxyTokenRec[] {
     if (!fs.existsSync(this.file)) return [];
-    return fs.readFileSync(this.file, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l));
+    return fs
+      .readFileSync(this.file, 'utf8')
+      .trim()
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => JSON.parse(l));
   }
-  private write(recs: { token: string; assetId: string; expiresAt: number }[]) {
+  private write(recs: ProxyTokenRec[]) {
     fs.writeFileSync(this.file, recs.map((r) => JSON.stringify(r)).join('\n') + '\n');
   }
-  issue(assetId: string, ttlSec = 3600): string {
+  /**
+   * 签发令牌。actor 是发起方（MCP 客户端 / 命令行），写进令牌记录，
+   * 代理校验时取出来落审计——否则台账里全是 unknown，查不出「哪个 Agent 用的」。
+   * 令牌本身仍不含任何密钥。
+   */
+  issue(assetId: string, ttlSec = 3600, actor?: string): string {
     const token = crypto.randomBytes(24).toString('hex');
     const recs = this.read();
-    recs.push({ token, assetId, expiresAt: Date.now() + ttlSec * 1000 });
+    const who = (actor || '').trim();
+    const rec: ProxyTokenRec = { token, assetId, expiresAt: Date.now() + ttlSec * 1000 };
+    if (who && who !== 'unknown') rec.actor = who;
+    recs.push(rec);
     this.write(recs);
     return token;
   }
-  resolve(token: string): string | null {
+  resolve(token: string): { assetId: string; actor: string } | null {
     const recs = this.read();
     const now = Date.now();
-    let found: string | null = null;
+    let found: { assetId: string; actor: string } | null = null;
     const kept: typeof recs = [];
     for (const r of recs) {
       if (now > r.expiresAt) continue; // 过期丢弃
-      if (r.token === token) found = r.assetId;
+      if (r.token === token) found = { assetId: r.assetId, actor: r.actor || 'unknown' };
       // 命中的那条也必须留在 kept 里：令牌在 TTL 内可重复使用，不是一次性的。
       // 之前写成 else kept.push 会把「刚验证通过的令牌」从文件里抹掉，
       // 结果同一个令牌第二次请求就被判无效（Agent 侧表现为「偶发 403」）。
@@ -49,6 +65,32 @@ export class ProxyManager {
   }
   revoke(token: string) {
     this.write(this.read().filter((r) => r.token !== token));
+  }
+  /** 按 Agent 撤销：删掉该 actor 名下所有令牌，返回删除条数（设置页「断开这个 Agent」用） */
+  revokeActor(actor: string): number {
+    const who = (actor || '').trim();
+    if (!who) return 0;
+    const recs = this.read();
+    const kept = recs.filter((r) => (r.actor || 'unknown') !== who);
+    if (kept.length === recs.length) return 0;
+    this.write(kept);
+    return recs.length - kept.length;
+  }
+  /** 当前活跃令牌按 Agent 汇总（只给元数据，不含 token 本身） */
+  activeActors(): { actor: string; tokens: number; expiresAt: number }[] {
+    const now = Date.now();
+    const map = new Map<string, { tokens: number; expiresAt: number }>();
+    for (const r of this.read()) {
+      if (now > r.expiresAt) continue;
+      const who = r.actor || 'unknown';
+      const cur = map.get(who) || { tokens: 0, expiresAt: 0 };
+      cur.tokens += 1;
+      cur.expiresAt = Math.max(cur.expiresAt, r.expiresAt);
+      map.set(who, cur);
+    }
+    return [...map.entries()]
+      .map(([actor, v]) => ({ actor, ...v }))
+      .sort((a, b) => b.expiresAt - a.expiresAt);
   }
   /**
    * 吊销全部令牌：锁定 / 改口令时调用。
@@ -261,7 +303,9 @@ export class ProxyServer {
       res.end(JSON.stringify({ error: '缺少令牌：请用 Authorization: Bearer <token>（?tok= 已不推荐）' }));
       return;
     }
-    const asset = this.vault.resolveProxyAsset(tok);
+    const rec = this.vault.resolveProxyAsset(tok);
+    const asset = rec?.asset;
+    const actor = rec?.actor || 'unknown';
     if (!asset) {
       res.writeHead(403, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: '无效或已过期的代理令牌' }));
@@ -359,21 +403,42 @@ export class ProxyServer {
         })
       );
     }
+    // 台账：记状态码 / 耗时 / 上下行字节，才能回答「这次云 API 调用成没成」
+    const startedAt = Date.now();
+    const upBytes = body ? body.length : 0;
+    let downBytes = 0;
+    let logged = false;
+    const record = (status: number) => {
+      if (logged) return; // 正常结束与错误各触发一次，只落一条
+      logged = true;
+      this.vault.logProxyAccess(asset.id, sub, {
+        actor,
+        status,
+        ms: Date.now() - startedAt,
+        upBytes,
+        downBytes,
+      });
+    };
     const upstream = lib.request(
       target,
       { method: req.method, headers },
       (up) => {
         res.writeHead(up.statusCode || 502, up.headers as any);
+        // 与 pipe 并存：多个 data 监听器都收到同一份数据，这里只计数不消费
+        up.on('data', (c: Buffer) => {
+          downBytes += c.length;
+        });
+        up.on('end', () => record(up.statusCode || 502));
         up.pipe(res);
       }
     );
     upstream.on('error', (e) => {
       if (!res.headersSent) res.writeHead(502, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: '上游转发失败: ' + e.message }));
+      record(502);
     });
     if (body) upstream.write(body);
     upstream.end();
-    this.vault.logProxyAccess(asset.id, sub);
   }
 }
 
