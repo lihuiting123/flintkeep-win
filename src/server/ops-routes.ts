@@ -42,9 +42,10 @@ export async function handleOpsRoutes(ctx: RouteCtx): Promise<boolean> {
     const page = Number(url.searchParams.get('page') || 1);
     const pageSize = Number(url.searchParams.get('pageSize') || 20);
     // 兼容：无分页参数且未显式要 page 时仍可用旧数组；有 page/pageSize 则返回分页对象
-    if (url.searchParams.has('page') || url.searchParams.has('pageSize')) {
+    if (url.searchParams.has('page') || url.searchParams.has('pageSize') || url.searchParams.has('actor')) {
       const kind = (url.searchParams.get('kind') || '').trim();
-      return reply(200, v.auditPage(page, pageSize, kind));
+      const actor = (url.searchParams.get('actor') || '').trim();
+      return reply(200, v.auditPage(page, pageSize, kind, actor));
     }
     // limit 是调用方最直觉的写法（?limit=5）。以前这里只认 page/pageSize，
     // 传 limit 会被静默忽略并返回 200 条 —— 调用方以为自己限了量，实际多拿了 40 倍数据。
@@ -113,6 +114,20 @@ export async function handleOpsRoutes(ctx: RouteCtx): Promise<boolean> {
     } catch (e) {
       return reply(200, { ok: false, ms: Date.now() - t0, host, port, error: (e as Error).message });
     }
+  }
+
+  // ===== Agent 身份：活跃令牌汇总与按 Agent 撤销 =====
+  if (p === '/api/agents' && req.method === 'GET') {
+    if (v.locked) return reply(401, { error: t('err.locked') });
+    return reply(200, v.activeAgents());
+  }
+  if (p === '/api/agents/revoke' && req.method === 'POST') {
+    if (v.locked) return reply(401, { error: t('err.locked') });
+    const body = await readBody(req);
+    const actor = String(body?.actor || '').trim();
+    if (!actor) return reply(400, { error: '缺少 actor' });
+    if (actor === 'unknown') return reply(400, { error: 'unknown 不是可撤销的 Agent：这些是历史记录，没有可删的令牌' });
+    return reply(200, { actor, revoked: v.revokeAgentTokens(actor) });
   }
 
   if (p === '/api/proxy/issue' && req.method === 'POST') {

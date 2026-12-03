@@ -1557,8 +1557,9 @@ export class Vault {
   auditPage(
     page = 1,
     pageSize = 20,
-    kind = ''
-  ): { total: number; page: number; pageSize: number; items: any[]; kind?: string } {
+    kind = '',
+    actor = ''
+  ): { total: number; page: number; pageSize: number; items: any[]; kind?: string; actor?: string } {
     const size = Math.min(200, Math.max(5, Math.floor(pageSize) || 20));
     if (!fs.existsSync(this.auditPath)) {
       return { total: 0, page: 1, pageSize: size, items: [] };
@@ -1573,7 +1574,10 @@ export class Vault {
     }
     all.reverse();
     const want = String(kind || '').trim();
-    const filtered = want ? all.filter((e: any) => auditKindOf(e) === want) : all;
+    const wantActor = String(actor || '').trim();
+    let filtered = want ? all.filter((e: any) => auditKindOf(e) === want) : all;
+    // 按 Agent 筛也必须在服务端做：前端只筛当前页的话，命中在别的页就永远空白
+    if (wantActor) filtered = filtered.filter((e: any) => String(e.actor || 'unknown') === wantActor);
     const total = filtered.length;
     const pageCount = Math.max(1, Math.ceil(total / size));
     const p = Math.min(Math.max(1, Math.floor(page) || 1), pageCount);
