@@ -382,6 +382,11 @@ const agentPermission = ref<'readonly' | 'normal' | 'full'>('normal');
 const allowLockedAccess = ref(false);
 const allowAgentExec = ref(false);
 const proxyAllowHttp = ref(false);
+// 出站脱敏：默认关闭（默认值在 core/settings.ts），这里只做界面回显
+const redactEnabled = ref(false);
+const redactPersonal = ref(true);
+/** 自定义遮蔽词：界面用逗号分隔，保存时拆成数组 */
+const redactWordsText = ref('');
 const dailyBackup = ref(true);
 const mcpFullTools = ref(false);
 const agentExposeSecrets = ref(false);
@@ -404,6 +409,9 @@ async function loadSettings() {
       allowLockedAccess.value = !!j.settings.allowLockedAccess;
       allowAgentExec.value = !!j.settings.allowAgentExec;
       proxyAllowHttp.value = !!j.settings.proxyAllowHttp;
+      redactEnabled.value = j.settings.redactEnabled === true;
+      redactPersonal.value = j.settings.redactPersonal !== false;
+      redactWordsText.value = Array.isArray(j.settings.redactWords) ? j.settings.redactWords.join(', ') : '';
       dailyBackup.value = j.settings.dailyBackup !== false;
       mcpFullTools.value = j.settings.mcpFullTools === true;
       agentExposeSecrets.value = j.settings.agentExposeSecrets === true;
@@ -438,6 +446,12 @@ async function saveSettings() {
         allowLockedAccess: allowLockedAccess.value,
         allowAgentExec: allowAgentExec.value,
         proxyAllowHttp: proxyAllowHttp.value,
+        redactEnabled: redactEnabled.value,
+        redactPersonal: redactPersonal.value,
+        redactWords: redactWordsText.value
+          .split(/[,，\n]/)
+          .map((s) => s.trim())
+          .filter(Boolean),
         dailyBackup: dailyBackup.value,
         mcpFullTools: mcpFullTools.value,
         agentExposeSecrets: agentExposeSecrets.value,
@@ -457,6 +471,9 @@ async function saveSettings() {
     allowLockedAccess.value = !!j.settings.allowLockedAccess;
     allowAgentExec.value = !!j.settings.allowAgentExec;
     proxyAllowHttp.value = !!j.settings.proxyAllowHttp;
+      redactEnabled.value = j.settings.redactEnabled === true;
+      redactPersonal.value = j.settings.redactPersonal !== false;
+      redactWordsText.value = Array.isArray(j.settings.redactWords) ? j.settings.redactWords.join(', ') : '';
     dailyBackup.value = j.settings.dailyBackup !== false;
     mcpFullTools.value = j.settings.mcpFullTools === true;
     agentExposeSecrets.value = j.settings.agentExposeSecrets === true;
@@ -1005,11 +1022,30 @@ onMounted(() => {
             </label>
             <p class="hint sub">{{ tr('set.hint.allowAgentExec') }}</p>
 
-            <label class="set-field check">
+<label class="set-field check">
               <span>{{ tr('set.field.proxyAllowHttp') }}</span>
               <input v-model="proxyAllowHttp" type="checkbox" />
             </label>
             <p class="hint sub">{{ tr('set.hint.proxyAllowHttp') }}</p>
+
+            <!-- 出站脱敏：密钥/个人数据换成占位符再发往上游，响应回来还原 -->
+            <label class="set-field check">
+              <span>{{ tr('set.field.redactEnabled') }}</span>
+              <input v-model="redactEnabled" type="checkbox" />
+            </label>
+            <p class="hint sub">{{ tr('set.hint.redactEnabled') }}</p>
+
+            <label class="set-field check">
+              <span>{{ tr('set.field.redactPersonal') }}</span>
+              <input v-model="redactPersonal" type="checkbox" />
+            </label>
+            <p class="hint sub">{{ tr('set.hint.redactPersonal') }}</p>
+
+            <label class="set-field">
+              <span>{{ tr('set.field.redactWords') }}</span>
+              <input v-model="redactWordsText" type="text" :placeholder="tr('set.placeholder.redactWords')" />
+            </label>
+            <p class="hint sub">{{ tr('set.hint.redactWords') }}</p>
 
             <label class="set-field check">
               <span>{{ tr('set.field.dailyBackup') }}</span>

@@ -1,10 +1,13 @@
 import * as crypto from 'crypto';
+import * as zlib from 'zlib';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as http from 'http';
 import * as https from 'https';
 import type { Vault } from './vault';
 import { tc3RequestHeaders } from './tcloud';
+import { Redactor, maskJsonText } from './redact';
+import type { RedactOptions } from './redact';
 
 /**
  * 代理访问令牌存储（Model B）：
@@ -231,7 +234,16 @@ export class ProxyServer {
    * 默认 false —— 明文上游等于把密钥交给同网段任何抓包者；内网自建面板确实只有 http 时，
    * 由设置里的「允许代理转发到 http 上游」显式打开。
    */
-  constructor(private vault: Vault, private port: number, private allowHttp: () => boolean = () => false) {}
+  constructor(
+    private vault: Vault,
+    private port: number,
+    private allowHttp: () => boolean = () => false,
+    /**
+     * redactOptions：出站脱敏配置，返回 null 表示关闭。
+     * 默认关闭——升级不该悄悄改变既有转发行为；由设置页显式打开。
+     */
+    private redactOptions: () => RedactOptions | null = () => null
+  ) {}
 
   listen(): Promise<void> {
     return new Promise((resolve) => {
@@ -312,6 +324,42 @@ export class ProxyServer {
       return;
     }
 
+    // 出站脱敏：必须放在签名之前——SigV4 / TC3 的 payload 哈希算的是最终发出的字节。
+    // 只处理文本型 body；二进制（图片、压缩包、octet-stream）一律不动，避免把字节流改坏。
+    let redactor: Redactor | null = null;
+    const redactOpts = this.redactOptions();
+    if (redactOpts && body && body.length) {
+      const ctype = String(req.headers['content-type'] || '').toLowerCase();
+      if (/json|text\/|xml|x-www-form-urlencoded/.test(ctype)) {
+        redactor = new Redactor(redactOpts);
+        const text = body.toString('utf8');
+        const masked = maskJsonText(text, redactor) ?? redactor.mask(text);
+        if (redactor.hasBlocked()) {
+          const hit = redactor.stats().filter((v) => v.action === 'block');
+          this.vault.auditExternal('redact_blocked', { id: asset.id, type: asset.type, kinds: hit.map((v) => v.kind) });
+          res.writeHead(403, { 'Content-Type': 'application/json' });
+          res.end(
+            JSON.stringify({
+              error: '请求体命中脱敏拦截规则，已阻止发送',
+              kinds: hit.map((v) => v.kind),
+              hint: '把这个值加进豁免清单，或把该类别改成「遮蔽」。',
+            })
+          );
+          return;
+        }
+        if (masked !== text) {
+          body = Buffer.from(masked, 'utf8');
+          // 只记特征，不记原值
+          this.vault.auditExternal('redact_applied', {
+            id: asset.id,
+            type: asset.type,
+            path: sub,
+            values: redactor.stats().map((v) => ({ kind: v.kind, head: v.head, len: v.len, n: v.n })),
+          });
+        }
+      }
+    }
+
     const lib = target.protocol === 'https:' ? https : http;
     // 只转发必要头：调用方的 Cookie / Origin / Referer / Authorization 不该带到上游资产主机。
     // 先铺调用方白名单头，再让注入头覆盖（注入的 Authorization 才是这条链路要用的）。
@@ -320,9 +368,15 @@ export class ProxyServer {
       const lk = k.toLowerCase();
       if (v !== undefined && (HEADER_ALLOWLIST.has(lk) || lk.startsWith('x-'))) headers[lk] = v;
     }
-    delete headers['authorization'];
+delete headers['authorization'];
     Object.assign(headers, inj.headers);
     headers['host'] = target.host;
+    // 脱敏改了 body 长度，content-length 必须同步，否则上游按旧长度截断或一直等
+    if (redactor) {
+      headers['content-length'] = String(body ? body.length : 0);
+      // 让上游回明文：省一次解压，也避免压缩后占位符更难还原
+      delete headers['accept-encoding'];
+    }
 
     // 云厂商请求签名：aws=SigV4（headers）、aliyun=HMAC-SHA1（query）、tencent=TC3（headers）。
     // 必须放在转发头定稿之后：调用方带来的 content-type 会进 headers，而腾讯云逐字节比对规范请求，
@@ -359,21 +413,104 @@ export class ProxyServer {
         })
       );
     }
+// 台账：状态码 / 耗时 / 上下行字节 / 脱敏命中数，进审计供页面与对账使用；不含任何原值
+    const startedAt = Date.now();
+    const recordAccess = (status: number, downBytes: number, maskedCount: number): void => {
+      this.vault.logProxyAccess(asset.id, sub, {
+        status,
+        ms: Date.now() - startedAt,
+        upBytes: body ? body.length : 0,
+        downBytes,
+        masked: maskedCount,
+      });
+    };
+
     const upstream = lib.request(
       target,
       { method: req.method, headers },
       (up) => {
-        res.writeHead(up.statusCode || 502, up.headers as any);
-        up.pipe(res);
+        // down 字节在 data 上累加；end 时连同状态码落一条台账（与响应还原互不干扰）
+        let downBytes = 0;
+        up.on('data', (c: Buffer) => {
+          downBytes += c.length;
+        });
+        up.on('end', () => recordAccess(up.statusCode || 502, downBytes, redactor?.stats().length || 0));
+        // 响应侧还原：只有本次请求真的遮蔽过才挂这条路径，否则维持原样透传
+        // （零开销、零回归风险——大多数流量不经过新代码）。
+        const active = redactor;
+        const ctype = String(up.headers['content-type'] || '').toLowerCase();
+        const textual = /json|text\/|xml|x-www-form-urlencoded/.test(ctype);
+        const streamed = ctype.includes('text/event-stream');
+        if (!active || !active.hasMasked() || !textual || streamed) {
+          res.writeHead(up.statusCode || 502, up.headers as any);
+          up.pipe(res);
+          return;
+        }
+
+        const enc = String(up.headers['content-encoding'] || '').toLowerCase();
+        const outHeaders: Record<string, any> = { ...up.headers };
+        // 还原会改长度、也要去掉压缩：长度交给 chunked 自己算
+        delete outHeaders['content-length'];
+        delete outHeaders['content-encoding'];
+        // 上游常以 chunked 回包；既然我们已完整缓冲，就必须二选一——保留 chunked 而
+        // 又写 content-length 是非法的响应（HPE_UNEXPECTED_CONTENT_LENGTH）
+        delete outHeaders['transfer-encoding'];
+
+        const bufs: Buffer[] = [];
+        let size = 0;
+        let overflow = false;
+        up.on('data', (c: Buffer) => {
+          if (overflow) {
+            res.write(c);
+            return;
+          }
+          bufs.push(c);
+          size += c.length;
+          if (size > PROXY_MAX_BODY) {
+            // 超大响应放弃还原：把已收的原样倒出去，不能憋着不发，也不能发半截
+            overflow = true;
+            res.writeHead(up.statusCode || 502, up.headers as any);
+            res.write(Buffer.concat(bufs));
+            bufs.length = 0;
+          }
+        });
+        up.on('end', () => {
+          if (overflow) {
+            res.end();
+            return;
+          }
+          let raw = Buffer.concat(bufs);
+          try {
+            // 解压函数返回 Buffer<ArrayBufferLike>，用 Buffer.from 统一成 Buffer<ArrayBuffer>，
+            // 绕开新版 @types/node 的泛型差异（运行期无区别）
+            if (enc.includes('gzip')) raw = Buffer.from(zlib.gunzipSync(raw));
+            else if (enc.includes('deflate')) raw = Buffer.from(zlib.inflateSync(raw));
+            else if (enc.includes('br')) raw = Buffer.from(zlib.brotliDecompressSync(raw));
+          } catch {
+            // 解压失败就按原样发，不编造内容
+            const out = Buffer.concat(bufs);
+            const fallback: Record<string, any> = { ...up.headers };
+            delete fallback['transfer-encoding'];
+            fallback['content-length'] = String(out.length);
+            res.writeHead(up.statusCode || 502, fallback as any);
+            res.end(out);
+            return;
+          }
+          const restored = active.restore(raw.toString('utf8'));
+          const out = Buffer.from(restored, 'utf8');
+          outHeaders['content-length'] = String(out.length);
+          res.writeHead(up.statusCode || 502, outHeaders as any);
+          res.end(out);
+        });
       }
     );
-    upstream.on('error', (e) => {
+upstream.on('error', (e) => {
       if (!res.headersSent) res.writeHead(502, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: '上游转发失败: ' + e.message }));
+      recordAccess(502, 0, 0);
     });
     if (body) upstream.write(body);
     upstream.end();
-    this.vault.logProxyAccess(asset.id, sub);
   }
 }
 

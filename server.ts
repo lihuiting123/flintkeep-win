@@ -109,8 +109,13 @@ async function stopSshAgent() {
 function startProxy() {
   if (!vault) return;
   if (!proxySrv) {
-    // allowHttp 是惰性读取：用户改设置后下一次请求即生效，不用重启代理
-    proxySrv = new ProxyServer(vault, PROXY_PORT, () => settings.get().proxyAllowHttp);
+// allowHttp 是惰性读取：用户改设置后下一次请求即生效，不用重启代理
+    // 脱敏策略同理：设置页改完，下一次请求就按新策略走，不需要重启进程
+    proxySrv = new ProxyServer(vault, PROXY_PORT, () => settings.get().proxyAllowHttp, () => {
+      const s = settings.get();
+      if (!s.redactEnabled) return null;
+      return { secrets: true, personal: s.redactPersonal, words: s.redactWords };
+    });
     proxySrv.listen().then(() => console.log(`[proxy] 监听 http://localhost:${PROXY_PORT} (Model B 代理注入)`));
   }
   if (!sshProxySrv) {

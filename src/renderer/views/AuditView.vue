@@ -14,7 +14,9 @@ defineProps<{
   category: (e: any) => 'agent' | 'user';
   actionText: (e: any) => string;
   fieldCn: (k: string) => string;
-  previewText: (p: any) => string;
+previewText: (p: any) => string;
+  /** 脱敏统计（近 7 天遮蔽个数/拦截次数），由 App 取 /api/redact/stats 后传入 */
+  redact?: { total: number; blocked: number; byKind?: Record<string, number> } | null;
 }>();
 
 const emit = defineEmits<{
@@ -35,7 +37,11 @@ const tr = useT();
     <div class="statusbar">
       <span class="st-live"><i></i>{{ tr('shell.status.unlocked') }}</span>
       <span>{{ tr('assets.crypto') }}</span>
-      <span class="sp"></span>
+<span class="sp"></span>
+      <span v-if="redact && (redact.total > 0 || redact.blocked > 0)" title="出站脱敏：发给上游前替换成占位符的次数">
+        {{ tr('audit.redact', { n: redact.total, m: redact.blocked }) }}
+      </span>
+      <span v-else>{{ tr('audit.redact.none') }}</span>
       <span>{{ tr('audit.total', { n: total }) }}</span>
     </div>
 
@@ -77,7 +83,9 @@ const tr = useT();
             <template v-if="e.changes && e.changes.length">
               <div v-for="c in e.changes" :key="c.k">{{ tr('audit.change', { k: fieldCn(c.k), from: c.from, to: c.to }) }}</div>
             </template>
-            <template v-else-if="e.preview">{{ previewText(e.preview) }}</template>
+<template v-else-if="e.preview">{{ previewText(e.preview) }}</template>
+            <!-- 脱敏与代理台账事件没有 preview：按字段渲染（只显示类别、状态、耗时、字节） -->
+            <template v-else-if="e.values || e.kinds || e.status !== undefined">{{ previewText(e) }}</template>
             <template v-else>—</template>
           </span>
         </div>

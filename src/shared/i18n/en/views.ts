@@ -94,6 +94,8 @@ export const views = {
   'audit.empty': 'No records in this category',
   'audit.pager.prev': 'Prev',
   'audit.pager.next': 'Next',
+  'audit.redact': 'Masked {n} values in 7 days · {m} blocked',
+  'audit.redact.none': 'No masking in the last 7 days',
 
   // ---- server room (default landing page) ----
   'studio.kicker': 'OPERATIONS',
@@ -823,8 +825,17 @@ export const views = {
   'set.hint.allowAgentExec':
     'Gates project registration/start/stop, whitelist sync and backup import. Off means agents are read-only; on hands command execution to the agent — enable only while you are watching.',
   'set.field.proxyAllowHttp': 'Allow proxying to http upstreams',
-  'set.hint.proxyAllowHttp':
+'set.hint.proxyAllowHttp':
     'Off accepts https upstreams only, so real secrets never leave in cleartext. Turn on only for intranet panels that offer http exclusively.',
+  'set.field.redactEnabled': 'Outbound masking (secrets & personal data)',
+  'set.hint.redactEnabled':
+    'When on, keys, emails, phone numbers and checksum-valid ID/card numbers are replaced with placeholders before reaching the upstream and restored in the response. The UI and audit keep only kind and length, never the value. Off by default.',
+  'set.field.redactPersonal': 'Include personal data',
+  'set.hint.redactPersonal':
+    'Off masks secrets only (private keys, API keys, connection-string passwords); ID/card/email/phone go as-is.',
+  'set.field.redactWords': 'Custom masked words',
+  'set.placeholder.redactWords': 'Comma separated, e.g. project-codename, internal.example',
+  'set.hint.redactWords': 'Any of these words is replaced by a placeholder. Up to 200 words, 64 characters each.',
   'set.field.dailyBackup': 'Daily automatic backup',
   'set.hint.dailyBackup':
     'Runs 10s after start, then hourly; re-snapshots the day when something changed. Keeps 7 days.',

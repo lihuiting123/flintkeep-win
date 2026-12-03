@@ -1147,6 +1147,17 @@ watch(formType, () => {
   initCatalogCustomFlags();
 });
 
+/** 脱敏统计：只读审计聚合（遮蔽个数/拦截次数），不含原值 */
+const redactStat = ref<any>(null);
+async function loadRedactStat() {
+  try {
+    const r = await api('GET', '/redact/stats?days=7');
+    if (r && typeof r.total === 'number') redactStat.value = r;
+  } catch {
+    /* 统计拿不到不影响审计页本身 */
+  }
+}
+
 async function loadAudit(page?: number) {
   if (page != null) auditPage.value = page;
   // 筛选走服务端：只过滤当前页的话，Agent 记录在别的页，切过去永远空白
@@ -1160,8 +1171,10 @@ async function loadAudit(page?: number) {
     audit.value = r.items || [];
     auditTotal.value = r.total || 0;
     auditPage.value = r.page || 1;
-    auditPageSize.value = r.pageSize || auditPageSize.value;
+auditPageSize.value = r.pageSize || auditPageSize.value;
   }
+  // 与审计列表同一节奏刷新：不单独等它，拿不到就沿用上一次的数字
+  loadRedactStat();
 }
 
 // ===== 审计日志：人工/Agent 分类 + 中文动作 + 恢复 =====
@@ -1215,6 +1228,21 @@ function auditRawCn(e: any): string {
 
 function auditPreviewCn(pv: any): string {
   void lang.value;
+  // 脱敏事件：只报类别与次数，原值从不进审计，也就无从显示
+  if (Array.isArray(pv?.values)) {
+    return pv.values.map((v: any) => `${v?.kind || '?'}×${Number(v?.n) || 1}`).join(tr('meta.audit.sep'));
+  }
+  if (Array.isArray(pv?.kinds)) return pv.kinds.join(tr('meta.audit.sep'));
+  // 代理台账：状态码 / 耗时 / 上下行字节 / 命中数
+  if (pv && (pv.status !== undefined || pv.ms !== undefined)) {
+    const t: string[] = [];
+    if (pv.status !== undefined) t.push(`HTTP ${pv.status}`);
+    if (pv.ms !== undefined) t.push(`${pv.ms} ms`);
+    if (pv.upBytes) t.push(`↑ ${pv.upBytes} B`);
+    if (pv.downBytes) t.push(`↓ ${pv.downBytes} B`);
+    if (pv.masked) t.push(`masked ${pv.masked}`);
+    return t.join(tr('meta.audit.sep')) || tr('common.state.none');
+  }
   const parts: string[] = [];
   for (const k of Object.keys(AUDIT_FIELD_CN)) {
     if (pv[k] !== undefined && pv[k] !== '' && !/secret|password|keyEnc|ApiKey/.test(k)) {
@@ -4832,6 +4860,7 @@ onMounted(() => {
           :action-text="auditCn"
           :field-cn="auditFieldCn"
           :preview-text="auditPreviewCn"
+          :redact="redactStat"
           @filter="auditFilter = $event"
           @page="loadAudit($event)"
           @page-size="(n: number) => { auditPageSize = n; onAuditPageSizeChange(); }"

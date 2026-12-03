@@ -38,6 +38,13 @@ export async function handleOpsRoutes(ctx: RouteCtx): Promise<boolean> {
     }
   }
 
+  if (p === '/api/redact/stats') {
+    if (v.locked) return reply(401, { error: t('err.locked') });
+    const raw = Number(url.searchParams.get('days') || 7);
+    const days = Math.max(1, Math.min(90, Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 7));
+    return reply(200, v.redactStats(days));
+  }
+
   if (p === '/api/audit') {
     const page = Number(url.searchParams.get('page') || 1);
     const pageSize = Number(url.searchParams.get('pageSize') || 20);

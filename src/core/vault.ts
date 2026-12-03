@@ -22,8 +22,10 @@ import {
   generateSecretKey,
   isValidSecretKey,
   normalizeSecretKey,
-  secretKeyHint,
+secretKeyHint,
 } from './secret-key';
+import { statsFromAuditLines } from './redact-stats';
+import type { RedactStat } from './redact-stats';
 
 const ALGO = 'aes-256-gcm';
 /** 审计脱敏与资产脱敏共用 schema 里的同一份清单，避免多处漂移 */
@@ -1050,6 +1052,21 @@ export class Vault {
     }
   }
 
+/**
+   * 脱敏统计：读全部审计代（含轮转），聚合 redact_applied / redact_blocked。
+   * 供界面展示「过去 N 天遮蔽了多少值 / 拦了几次」；只统计特征，不含原值。
+   */
+  redactStats(days = 7): RedactStat {
+    const lines = this.auditFiles().flatMap((f) => {
+      try {
+        return fs.readFileSync(f, 'utf8').split('\n');
+      } catch {
+        return [];
+      }
+    });
+    return statsFromAuditLines(lines, days);
+  }
+
   /** 审计文件（旧 → 新）：.N … .1 → 主文件，供导出与排查 */
   auditFiles(): string[] {
     const out: string[] = [];
@@ -1796,10 +1813,13 @@ export class Vault {
     return this.assets.get(assetId) || null;
   }
 
-  /** 记录一次代理访问（审计 Model B 使用） */
-  logProxyAccess(assetId: string, sub: string): void {
+/**
+   * 记录一次代理访问（审计 Model B 使用）。
+   * info 用于请求级台账：状态码 / 耗时 / 上下行字节 / 脱敏命中数——都是数字，不含原值。
+   */
+  logProxyAccess(assetId: string, sub: string, info: Record<string, any> = {}): void {
     const a = this.assets.get(assetId);
-    this.audit('proxy_access', { id: assetId, type: a?.type, name: a?.name, path: sub, model: 'B' });
+    this.audit('proxy_access', { id: assetId, type: a?.type, name: a?.name, path: sub, model: 'B', ...info });
   }
 
   /** 返回已过轮换周期、需要换密的资产（元数据，不含敏感字段） */

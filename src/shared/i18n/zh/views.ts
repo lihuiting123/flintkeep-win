@@ -93,6 +93,8 @@ export const views = {
   'audit.empty': '暂无该分类的记录',
   'audit.pager.prev': '上一页',
   'audit.pager.next': '下一页',
+  'audit.redact': '近 7 天遮蔽 {n} 个值 · 拦截 {m} 次',
+  'audit.redact.none': '近 7 天未发生遮蔽',
 
   // ---- 机房（默认首页：机柜 / 工位场景）----
   'studio.kicker': 'OPERATIONS · 机房',
@@ -806,6 +808,14 @@ export const views = {
     '控制项目登记/启停、白名单同步、导入备份。关闭时 Agent 只能读；开启等于把命令执行权交给 Agent，建议只在自己盯着时临时打开。',
   'set.field.proxyAllowHttp': '允许代理转发到 http 上游',
   'set.hint.proxyAllowHttp': '关闭时只接受 https 上游，避免真实密钥明文出网。内网面板确实只有 http 时再打开。',
+  'set.field.redactEnabled': '出站脱敏（密钥与个人数据）',
+  'set.hint.redactEnabled':
+    '开启后，发往上游的请求里密钥、邮箱、手机号、校验通过的身份证/银行卡会替换成占位符，响应回来再还原。界面与审计只留类别和长度，不留原文。默认关闭。',
+  'set.field.redactPersonal': '脱敏包含个人数据',
+  'set.hint.redactPersonal': '关闭时只遮密钥类（私钥、API key、连接串密码），身份证/银行卡/邮箱/手机号原样发送。',
+  'set.field.redactWords': '自定义遮蔽词',
+  'set.placeholder.redactWords': '逗号分隔，例如：项目代号, 内部域名',
+  'set.hint.redactWords': '这些词出现在请求里就替换成占位符；最多 200 个，每个不超过 64 字符。',
   'set.field.dailyBackup': '每日自动备份',
   'set.hint.dailyBackup': '启动 10 秒后先跑一次，之后每小时检查；当天有变动就刷新当天备份，保留 7 天。',
   'set.field.mcpFullTools': 'MCP 下发完整工具集',

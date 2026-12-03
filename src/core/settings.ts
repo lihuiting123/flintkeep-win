@@ -54,8 +54,17 @@ export interface AppSettings {
   auditMaxMB: number;
   /** 审计历史保留代数（0–10，默认 3；0 = 不留历史） */
   auditKeepGenerations: number;
-  /** 界面与后端消息语言；默认中文 */
+/** 界面与后端消息语言；默认中文 */
   lang: UiLang;
+  /**
+   * 出站脱敏：发往上游前把密钥 / 个人数据替换成占位符，响应再还原。
+   * 默认关闭——升级不该悄悄改变既有转发行为，由设置页显式打开。
+   */
+  redactEnabled: boolean;
+  /** 脱敏是否覆盖个人数据（身份证 / 银行卡 / 邮箱 / 手机号）；默认 true */
+  redactPersonal: boolean;
+  /** 自定义遮蔽词，命中即遮；默认空 */
+  redactWords: string[];
 }
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -71,7 +80,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
   sshAgent: false,
   auditMaxMB: 5,
   auditKeepGenerations: 3,
-  lang: 'zh-CN',
+lang: 'zh-CN',
+  redactEnabled: false,
+  redactPersonal: true,
+  redactWords: [],
 };
 
 /** 非法值一律回退中文，避免手写 settings.json 把语言写坏 */
@@ -91,6 +103,22 @@ export function normalizeAgentPermission(
 /** 布尔开关：只接受 true/false；手写配置写坏时回落到默认值（安全项默认取 false） */
 export function normalizeBool(v: unknown, fallback: boolean): boolean {
   return typeof v === 'boolean' ? v : fallback;
+}
+
+/**
+ * 自定义词表归一化：去空白、去重、单词限 64 字符、总数限 200。
+ * 不设上限的话，手写 settings.json 塞一万个词会让每次请求都跑一遍长列表。
+ */
+export function normalizeWords(v: unknown, fallback: string[]): string[] {
+  if (!Array.isArray(v)) return fallback;
+  const out: string[] = [];
+  for (const x of v) {
+    const s = String(x ?? '').trim();
+    if (!s || s.length > 64 || out.includes(s)) continue;
+    out.push(s);
+    if (out.length >= 200) break;
+  }
+  return out;
 }
 
 export class SettingsStore {
@@ -117,7 +145,10 @@ export class SettingsStore {
         sshAgent: normalizeBool(raw.sshAgent, DEFAULT_SETTINGS.sshAgent),
         auditMaxMB: clampRange(raw.auditMaxMB, 1, 100, DEFAULT_SETTINGS.auditMaxMB),
         auditKeepGenerations: clampRange(raw.auditKeepGenerations, 0, 10, DEFAULT_SETTINGS.auditKeepGenerations),
-        lang: normalizeLang(raw.lang),
+lang: normalizeLang(raw.lang),
+        redactEnabled: normalizeBool(raw.redactEnabled, DEFAULT_SETTINGS.redactEnabled),
+        redactPersonal: normalizeBool(raw.redactPersonal, DEFAULT_SETTINGS.redactPersonal),
+        redactWords: normalizeWords(raw.redactWords, DEFAULT_SETTINGS.redactWords),
       };
     } catch {
       return { ...DEFAULT_SETTINGS };
@@ -144,7 +175,10 @@ export class SettingsStore {
         patch.auditKeepGenerations === undefined
           ? cur.auditKeepGenerations
           : clampRange(patch.auditKeepGenerations, 0, 10, cur.auditKeepGenerations),
-      lang: normalizeLang(patch.lang, cur.lang),
+lang: normalizeLang(patch.lang, cur.lang),
+      redactEnabled: normalizeBool(patch.redactEnabled, cur.redactEnabled),
+      redactPersonal: normalizeBool(patch.redactPersonal, cur.redactPersonal),
+      redactWords: patch.redactWords === undefined ? cur.redactWords : normalizeWords(patch.redactWords, cur.redactWords),
     };
     const tmp = this.file + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { encoding: 'utf8', mode: 0o600 });
