@@ -6,6 +6,10 @@ defineProps<{
   rows: any[];
   total: number;
   filter: string;
+  /** 按 Agent 筛（服务端过滤）；空串表示不限 */
+  actorFilter: string;
+  /** 可选的 Agent 列表（来自 /api/agents 的 actor） */
+  actors: string[];
   page: number;
   pageCount: number;
   pageSize: number;
@@ -19,6 +23,7 @@ defineProps<{
 
 const emit = defineEmits<{
   (e: 'filter', v: string): void;
+  (e: 'actor-filter', v: string): void;
   (e: 'page', n: number): void;
   (e: 'page-size', n: number): void;
   (e: 'restore', e: any): void;
@@ -51,6 +56,10 @@ const tr = useT();
           <button :class="{ on: filter === 'user' }" @click="emit('filter', 'user')">{{ tr('audit.filter.user') }}</button>
           <button :class="{ on: filter === 'agent' }" @click="emit('filter', 'agent')">{{ tr('audit.filter.agent') }}</button>
         </div>
+        <select class="page-size" :value="actorFilter" @change="emit('actor-filter', ($event.target as HTMLSelectElement).value)">
+          <option value="">{{ tr('audit.actor.all') }}</option>
+          <option v-for="a in actors" :key="a" :value="a">{{ a }}</option>
+        </select>
         <select class="page-size" :value="pageSize" @change="emit('page-size', Number(($event.target as HTMLSelectElement).value))">
           <option v-for="n in [10, 20, 50, 100]" :key="n" :value="n">{{ tr('audit.pageSize', { n }) }}</option>
         </select>

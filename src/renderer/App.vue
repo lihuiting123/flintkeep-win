@@ -1148,10 +1148,15 @@ watch(formType, () => {
 });
 
 async function loadAudit(page?: number) {
-  if (page != null) auditPage.value = page;
+  if (page != null) {
+    auditPage.value = page;
+    // 进入/切页时刷新一次 Agent 候选：列表来自活跃令牌，只读一个 jsonl，成本很低
+    void loadAuditActors();
+  }
   // 筛选走服务端：只过滤当前页的话，Agent 记录在别的页，切过去永远空白
   const kind = auditFilter.value === 'all' ? '' : auditFilter.value;
-  const q = `?page=${auditPage.value}&pageSize=${auditPageSize.value}${kind ? '&kind=' + encodeURIComponent(kind) : ''}`;
+  const actorQ = auditActor.value ? '&actor=' + encodeURIComponent(auditActor.value) : '';
+  const q = `?page=${auditPage.value}&pageSize=${auditPageSize.value}${kind ? '&kind=' + encodeURIComponent(kind) : ''}${actorQ}`;
   const r = await api('GET', '/audit' + q);
   if (Array.isArray(r)) {
     audit.value = r;
@@ -1166,6 +1171,21 @@ async function loadAudit(page?: number) {
 
 // ===== 审计日志：人工/Agent 分类 + 中文动作 + 恢复 =====
 const auditFilter = ref<'all' | 'user' | 'agent'>('all');
+/** 按 Agent 筛（服务端过滤；空串表示不限） */
+const auditActor = ref('');
+/** Agent 候选：活跃代理令牌里的 actor（unknown 不列，它不是具体某个 Agent） */
+const auditActors = ref<string[]>([]);
+async function loadAuditActors() {
+  try {
+    const list = await api('GET', '/agents');
+    const names = (Array.isArray(list) ? list : [])
+      .map((x: any) => String(x?.actor || ''))
+      .filter((x: string) => x && x !== 'unknown');
+    auditActors.value = [...new Set(names)];
+  } catch {
+    auditActors.value = [];
+  }
+}
 const AUDIT_SYSTEM = new Set(['vault_lock', 'vault_unlock', 'migrate_server_to_ssh_key', 'migrate_inline_ssh_to_link']);
 function auditCategory(e: any): 'user' | 'agent' | 'system' {
   if (e.action === 'agent_action' || (e.actor && e.actor !== 'unknown')) return 'agent';
@@ -1189,6 +1209,10 @@ function auditCn(e: any): string {
 const auditFiltered = computed(() => audit.value);
 // 切换「全部 / 人工 / Agent」时回到第一页重新拉取
 watch(auditFilter, () => {
+  if (tab.value === 'audit') loadAudit(1);
+});
+// 换 Agent 同样回第一页：不清页码的话会停在旧结果集的第 N 页，看起来像空数据
+watch(auditActor, () => {
   if (tab.value === 'audit') loadAudit(1);
 });
 const AUDIT_FIELD_CN: Record<string, string> = {
@@ -4823,6 +4847,8 @@ onMounted(() => {
           :rows="auditFiltered"
           :total="auditTotal"
           :filter="auditFilter"
+          :actor-filter="auditActor"
+          :actors="auditActors"
           :page="auditPage"
           :page-count="auditPageCount"
           :page-size="auditPageSize"
@@ -4833,6 +4859,7 @@ onMounted(() => {
           :field-cn="auditFieldCn"
           :preview-text="auditPreviewCn"
           @filter="auditFilter = $event"
+          @actor-filter="auditActor = $event"
           @page="loadAudit($event)"
           @page-size="(n: number) => { auditPageSize = n; onAuditPageSizeChange(); }"
           @restore="auditRestore"

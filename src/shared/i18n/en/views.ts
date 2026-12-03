@@ -84,6 +84,7 @@ export const views = {
   'audit.filter.all': 'All',
   'audit.filter.user': 'Human',
   'audit.filter.agent': 'Agent',
+  'audit.actor.all': 'All agents',
   'audit.pageSize': '{n} rows',
   'audit.th.time': 'Time',
   'audit.th.actor': 'Actor',

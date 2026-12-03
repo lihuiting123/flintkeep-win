@@ -83,6 +83,7 @@ export const views = {
   'audit.filter.all': '全部',
   'audit.filter.user': '人工',
   'audit.filter.agent': 'Agent',
+  'audit.actor.all': '全部 Agent',
   'audit.pageSize': '{n} 行',
   'audit.th.time': '时间',
   'audit.th.actor': '操作方',
