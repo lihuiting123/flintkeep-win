@@ -896,6 +896,15 @@ export const views = {
   'set.hint.sshAgent':
     '开启后解锁即在数据目录下监听 agent.sock；export SSH_AUTH_SOCK 后 ssh/git/scp 直接可用，私钥不出本进程。锁定即停止监听。',
   'set.agent.title': '本地 SSH agent',
+  'set.conn.title': '已连接的 Agent',
+  'set.conn.hint': '这里列出最近签发过代理令牌的 Agent。断开只作废它的令牌，资产与审计记录都保留。',
+  'set.conn.refresh': '刷新',
+  'set.conn.empty': '最近没有 Agent 使用过代理',
+  'set.conn.tokens': '{n} 个令牌',
+  'set.conn.expires': '剩余 {n} 分钟',
+  'set.conn.revoke': '断开',
+  'set.conn.revoked': '已作废 {n} 个令牌',
+  'set.conn.failed': '断开失败',
   'set.agent.hint':
     '把「SSH 登录」资产里的私钥做成标准 agent。私钥只在本进程内使用，签名会记入审计；socket 仅本用户可连（0600）。',
   'set.agent.running': '运行中，{n} 把密钥可用',

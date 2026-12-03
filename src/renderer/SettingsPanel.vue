@@ -208,6 +208,44 @@ const tokFiltered = computed(() => {
 function tokNameOf(id: string) {
   return tokAssets.value.find((a) => a.id === id)?.name || id;
 }
+// ===== 已连接的 Agent：活跃代理令牌汇总（可一键断开） =====
+const connAgents = ref<{ actor: string; tokens: number; expiresAt: number }[]>([]);
+const connMsg = ref('');
+const connErr = ref('');
+function connMinutes(ms: number) {
+  const m = Math.round((ms - Date.now()) / 60000);
+  return m > 0 ? m : 0;
+}
+async function loadConnAgents() {
+  try {
+    const r = await fetch('/api/agents');
+    if (!r.ok) return;
+    const j = await r.json();
+    connAgents.value = Array.isArray(j) ? j : [];
+  } catch {
+    /* 锁定态忽略 */
+  }
+}
+async function revokeConnAgent(actor: string) {
+  connMsg.value = '';
+  connErr.value = '';
+  try {
+    const r = await fetch('/api/agents/revoke', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ actor }),
+    });
+    const j = await r.json();
+    if (!r.ok) {
+      connErr.value = j.error || tr('set.conn.failed');
+      return;
+    }
+    connMsg.value = tr('set.conn.revoked', { n: j.revoked || 0 });
+    await loadConnAgents();
+  } catch (e) {
+    connErr.value = (e as Error).message;
+  }
+}
 async function loadTokens() {
   try {
     const r = await fetch('/api/access-tokens');
@@ -890,6 +928,7 @@ onMounted(() => {
   loadSettings();
   loadAiConf();
   loadAbout();
+  loadConnAgents();
 });
 </script>
 
@@ -1285,6 +1324,26 @@ onMounted(() => {
             </div>
             <p v-if="agentMsg" class="msg ok">{{ agentMsg }}</p>
             <p v-if="agentErr" class="msg err">{{ agentErr }}</p>
+          </section>
+
+          <!-- 已连接的 Agent：活跃代理令牌按 Agent 汇总，断开只作废令牌 -->
+          <section v-show="setSection === 'security'" class="set-card">
+            <header>
+              <h3>{{ tr('set.conn.title') }}</h3>
+            </header>
+            <p class="hint">{{ tr('set.conn.hint') }}</p>
+            <div class="set-actions">
+              <button class="btn" type="button" @click="loadConnAgents">{{ tr('set.conn.refresh') }}</button>
+            </div>
+            <p v-if="!connAgents.length" class="hint sub">{{ tr('set.conn.empty') }}</p>
+            <div v-for="a in connAgents" :key="a.actor" class="tok-row">
+              <b>{{ a.actor }}</b>
+              <span class="hint sub">{{ tr('set.conn.tokens', { n: a.tokens }) }}</span>
+              <span class="hint sub">{{ tr('set.conn.expires', { n: connMinutes(a.expiresAt) }) }}</span>
+              <button class="btn" type="button" @click="revokeConnAgent(a.actor)">{{ tr('set.conn.revoke') }}</button>
+            </div>
+            <p v-if="connMsg" class="msg ok">{{ connMsg }}</p>
+            <p v-if="connErr" class="msg err">{{ connErr }}</p>
           </section>
 
           <!-- AI 模型 -->

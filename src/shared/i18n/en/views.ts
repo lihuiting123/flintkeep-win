@@ -919,6 +919,15 @@ export const views = {
   'set.hint.sshAgent':
     'When enabled, agent.sock is served from the data directory while unlocked. After exporting SSH_AUTH_SOCK, ssh/git/scp work as usual and the private key never leaves this process. Locking stops the listener.',
   'set.agent.title': 'Local SSH agent',
+  'set.conn.title': 'Connected agents',
+  'set.conn.hint': 'Agents that were recently issued proxy tokens. Disconnecting only voids their tokens; assets and audit records stay.',
+  'set.conn.refresh': 'Refresh',
+  'set.conn.empty': 'No agent has used the proxy recently',
+  'set.conn.tokens': '{n} tokens',
+  'set.conn.expires': '{n} min left',
+  'set.conn.revoke': 'Disconnect',
+  'set.conn.revoked': 'Voided {n} tokens',
+  'set.conn.failed': 'Disconnect failed',
   'set.agent.hint':
     'Exposes private keys from "SSH login" assets as a standard agent. Keys are used in-process only, every signature is audited, and the socket is user-only (0600).',
   'set.agent.running': 'Running, {n} keys available',
