@@ -56,7 +56,13 @@ const tr = useT();
           <button :class="{ on: filter === 'user' }" @click="emit('filter', 'user')">{{ tr('audit.filter.user') }}</button>
           <button :class="{ on: filter === 'agent' }" @click="emit('filter', 'agent')">{{ tr('audit.filter.agent') }}</button>
         </div>
-        <select class="page-size" :value="actorFilter" @change="emit('actor-filter', ($event.target as HTMLSelectElement).value)">
+        <!-- Agent 筛选只在「记录 Agent 身份」开启且有候选时出现：关着的时候不给人一个空的筛选框 -->
+        <select
+          v-if="actors.length"
+          class="page-size"
+          :value="actorFilter"
+          @change="emit('actor-filter', ($event.target as HTMLSelectElement).value)"
+        >
           <option value="">{{ tr('audit.actor.all') }}</option>
           <option v-for="a in actors" :key="a" :value="a">{{ a }}</option>
         </select>

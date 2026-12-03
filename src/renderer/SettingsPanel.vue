@@ -208,7 +208,9 @@ const tokFiltered = computed(() => {
 function tokNameOf(id: string) {
   return tokAssets.value.find((a) => a.id === id)?.name || id;
 }
-// ===== 已连接的 Agent：活跃代理令牌汇总（可一键断开） =====
+// ===== 已连接的 Agent：开关 + 活跃代理令牌汇总（可一键断开） =====
+/** 记录 Agent 身份：默认关。关着时本地不区分调用方，也不需要先指定 Agent */
+const agentIdentity = ref(false);
 const connAgents = ref<{ actor: string; tokens: number; expiresAt: number }[]>([]);
 const connMsg = ref('');
 const connErr = ref('');
@@ -243,6 +245,31 @@ async function revokeConnAgent(actor: string) {
     connMsg.value = tr('set.conn.revoked', { n: j.revoked || 0 });
     await loadConnAgents();
   } catch (e) {
+    connErr.value = (e as Error).message;
+  }
+}
+/** 开关即时落库：这一段是运行时台账，不必等「保存」；请求失败则回滚勾选状态 */
+async function toggleAgentIdentity() {
+  connMsg.value = '';
+  connErr.value = '';
+  const want = agentIdentity.value;
+  try {
+    const r = await fetch('/api/settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ agentIdentity: want }),
+    });
+    const j = await r.json();
+    if (!r.ok) {
+      agentIdentity.value = !want;
+      connErr.value = j.error || tr('set.err.save');
+      return;
+    }
+    agentIdentity.value = j.settings.agentIdentity === true;
+    if (agentIdentity.value) await loadConnAgents();
+    else connAgents.value = [];
+  } catch (e) {
+    agentIdentity.value = !want;
     connErr.value = (e as Error).message;
   }
 }
@@ -455,6 +482,7 @@ async function loadSettings() {
     await loadTokens();
     await loadTokenAssets();
     sshAgentOn.value = j.settings.sshAgent === true;
+    agentIdentity.value = j.settings.agentIdentity === true;
     await loadAgent();
   } catch {
     /* 后端未就绪时先显示默认值 */
@@ -480,6 +508,7 @@ async function saveSettings() {
         mcpFullTools: mcpFullTools.value,
         agentExposeSecrets: agentExposeSecrets.value,
         sshAgent: sshAgentOn.value,
+        agentIdentity: agentIdentity.value,
         auditMaxMB: auditMaxMB.value,
         auditKeepGenerations: auditKeepGenerations.value,
       }),
@@ -499,6 +528,7 @@ async function saveSettings() {
     mcpFullTools.value = j.settings.mcpFullTools === true;
     agentExposeSecrets.value = j.settings.agentExposeSecrets === true;
     sshAgentOn.value = j.settings.sshAgent === true;
+    agentIdentity.value = j.settings.agentIdentity === true;
     auditMaxMB.value = Number(j.settings.auditMaxMB) || 5;
     auditKeepGenerations.value = Number(j.settings.auditKeepGenerations ?? 3);
     secMsg.value = tr('set.msg.secSaved');
@@ -1326,22 +1356,28 @@ onMounted(() => {
             <p v-if="agentErr" class="msg err">{{ agentErr }}</p>
           </section>
 
-          <!-- 已连接的 Agent：活跃代理令牌按 Agent 汇总，断开只作废令牌 -->
+          <!-- 已连接的 Agent：开关关闭时完全不区分调用方，打开后才按 Agent 记录与展示 -->
           <section v-show="setSection === 'security'" class="set-card">
             <header>
               <h3>{{ tr('set.conn.title') }}</h3>
+              <label class="conn-switch">
+                <input v-model="agentIdentity" type="checkbox" @change="toggleAgentIdentity" />
+                <span>{{ agentIdentity ? tr('set.conn.on') : tr('set.conn.off') }}</span>
+              </label>
             </header>
-            <p class="hint">{{ tr('set.conn.hint') }}</p>
-            <div class="set-actions">
-              <button class="btn" type="button" @click="loadConnAgents">{{ tr('set.conn.refresh') }}</button>
-            </div>
-            <p v-if="!connAgents.length" class="hint sub">{{ tr('set.conn.empty') }}</p>
-            <div v-for="a in connAgents" :key="a.actor" class="tok-row">
-              <b>{{ a.actor }}</b>
-              <span class="hint sub">{{ tr('set.conn.tokens', { n: a.tokens }) }}</span>
-              <span class="hint sub">{{ tr('set.conn.expires', { n: connMinutes(a.expiresAt) }) }}</span>
-              <button class="btn" type="button" @click="revokeConnAgent(a.actor)">{{ tr('set.conn.revoke') }}</button>
-            </div>
+            <p class="hint">{{ agentIdentity ? tr('set.conn.hint') : tr('set.conn.hintOff') }}</p>
+            <template v-if="agentIdentity">
+              <div class="set-actions">
+                <button class="btn" type="button" @click="loadConnAgents">{{ tr('set.conn.refresh') }}</button>
+              </div>
+              <p v-if="!connAgents.length" class="hint sub">{{ tr('set.conn.empty') }}</p>
+              <div v-for="a in connAgents" :key="a.actor" class="tok-row">
+                <b>{{ a.actor }}</b>
+                <span class="hint sub">{{ tr('set.conn.tokens', { n: a.tokens }) }}</span>
+                <span class="hint sub">{{ tr('set.conn.expires', { n: connMinutes(a.expiresAt) }) }}</span>
+                <button class="btn" type="button" @click="revokeConnAgent(a.actor)">{{ tr('set.conn.revoke') }}</button>
+              </div>
+            </template>
             <p v-if="connMsg" class="msg ok">{{ connMsg }}</p>
             <p v-if="connErr" class="msg err">{{ connErr }}</p>
           </section>
@@ -1669,6 +1705,20 @@ onMounted(() => {
   font-size: var(--f-md);
   font-weight: 600;
   color: var(--text);
+}
+/* 卡片标题右侧的即时开关（「已连接的 Agent」）：靠右但与 h3 同一行，可点 */
+.set-card header .conn-switch {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--f-sm);
+  color: var(--text-3);
+  cursor: pointer;
+}
+.set-card header .conn-switch input {
+  margin: 0;
+  cursor: pointer;
 }
 .set-card header .tag {
   margin-left: auto;

@@ -928,6 +928,10 @@ export const views = {
   'set.conn.revoke': 'Disconnect',
   'set.conn.revoked': 'Voided {n} tokens',
   'set.conn.failed': 'Disconnect failed',
+  'set.conn.on': 'On',
+  'set.conn.off': 'Off',
+  'set.conn.hintOff':
+    'When off, callers are not distinguished: tokens carry no agent name, every use is recorded as the local operator, and audit offers no agent filter. Turn it on only when you want to disconnect a specific agent.',
   'set.agent.hint':
     'Exposes private keys from "SSH login" assets as a standard agent. Keys are used in-process only, every signature is audited, and the socket is user-only (0600).',
   'set.agent.running': 'Running, {n} keys available',

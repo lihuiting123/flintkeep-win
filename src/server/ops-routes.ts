@@ -10,6 +10,7 @@ import { send, readBody } from './http-util';
 import { t } from '../shared/i18n';
 import type { Vault } from '../core/vault';
 import { resolveServerHost, resolveSshKeyId } from '../core/schema';
+import { SettingsStore } from '../core/settings';
 export type RouteCtx = {
   v: Vault;
   req: http.IncomingMessage;
@@ -26,6 +27,8 @@ export async function handleOpsRoutes(ctx: RouteCtx): Promise<boolean> {
     send(res, code, obj, headers);
     return true;
   };
+  /** Agent 身份开关：关闭时不区分调用方（设置 → 安全 → 已连接的 Agent） */
+  const agentIdentityOn = (): boolean => new SettingsStore(v.dir).get().agentIdentity;
 
   if (p === '/api/undo' && req.method === 'POST') {
     if (v.locked) return reply(401, { error: t('err.locked') });
@@ -117,12 +120,16 @@ export async function handleOpsRoutes(ctx: RouteCtx): Promise<boolean> {
   }
 
   // ===== Agent 身份：活跃令牌汇总与按 Agent 撤销 =====
+  // 开关关闭时整个模块静默：列表为空、撤销拒绝。默认关，避免「先指定 Agent 才能用」的门槛
   if (p === '/api/agents' && req.method === 'GET') {
     if (v.locked) return reply(401, { error: t('err.locked') });
+    if (!agentIdentityOn()) return reply(200, []);
     return reply(200, v.activeAgents());
   }
   if (p === '/api/agents/revoke' && req.method === 'POST') {
     if (v.locked) return reply(401, { error: t('err.locked') });
+    if (!agentIdentityOn())
+      return reply(400, { error: '未启用 Agent 身份：请在 设置 → 安全 打开「记录 Agent 身份」' });
     const body = await readBody(req);
     const actor = String(body?.actor || '').trim();
     if (!actor) return reply(400, { error: '缺少 actor' });
@@ -134,7 +141,8 @@ export async function handleOpsRoutes(ctx: RouteCtx): Promise<boolean> {
     const body = await readBody(req);
     if (!body.assetId) return reply(400, { error: '缺少 assetId' });
     try {
-      const token = v.issueProxyToken(body.assetId, body.ttl || 3600, body.actor || 'user');
+      const who = agentIdentityOn() ? String(body.actor || 'user') : undefined;
+      const token = v.issueProxyToken(body.assetId, body.ttl || 3600, who);
       return reply(200, { proxyBase: `http://127.0.0.1:${proxyPort}`, token, ttl: body.ttl || 3600 });
     } catch (e) {
       return reply(400, { error: (e as Error).message });

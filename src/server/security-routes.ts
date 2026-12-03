@@ -17,6 +17,7 @@ import {
 } from '../core/vault';
 import { AccessTokenStore, findAssetTarget } from '../core/access-token';
 import { AssetTypeStore } from '../core/asset-types';
+import { SettingsStore } from '../core/settings';
 import type { FieldCatalogStore } from '../core/field-catalog';
 import type { FieldSchemaStore } from '../core/field-schema';
 
@@ -39,6 +40,8 @@ export async function handleSecurityRoutes(ctx: SecurityRouteCtx): Promise<boole
     send(res, code, obj, headers);
     return true;
   };
+  /** Agent 身份开关：关闭时换发的令牌不写调用方，一切算本机操作者 */
+  const agentIdentityOn = (): boolean => new SettingsStore(dataDir).get().agentIdentity;
 
   // ===== 访问令牌换发（服务账号语义 S1）=====
   // 令牌本身就是凭据，不要求桌面会话；但仍受跨站防护与本机回环限制，
@@ -154,7 +157,11 @@ export async function handleSecurityRoutes(ctx: SecurityRouteCtx): Promise<boole
     if (action !== 'proxy') return reply(400, { error: 'action 只支持 proxy / ssh', code: 'usage' });
     if (!AccessTokenStore.capAllows(rec, 'proxy')) return reply(403, { error: '令牌没有 proxy 能力', code: 'token.cap' });
     try {
-      const token = v.issueProxyToken(asset.id, ttl, `token:${rec.name || rec.id}`);
+      const token = v.issueProxyToken(
+        asset.id,
+        ttl,
+        agentIdentityOn() ? `token:${rec.name || rec.id}` : undefined
+      );
       const port = process.env.PROXY_PORT || (Number(process.env.PORT || 8787) + 1);
       const base = process.env.PROXY_BASE || `http://127.0.0.1:${port}`;
       store.touch(rec.id, from);

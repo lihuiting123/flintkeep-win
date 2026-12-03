@@ -905,6 +905,10 @@ export const views = {
   'set.conn.revoke': '断开',
   'set.conn.revoked': '已作废 {n} 个令牌',
   'set.conn.failed': '断开失败',
+  'set.conn.on': '已开启',
+  'set.conn.off': '已关闭',
+  'set.conn.hintOff':
+    '关闭时不区分调用方：令牌不记 Agent 名，所有取用都算本机操作者，审计也不提供 Agent 筛选。需要按 Agent 断开某个连接时再打开。',
   'set.agent.hint':
     '把「SSH 登录」资产里的私钥做成标准 agent。私钥只在本进程内使用，签名会记入审计；socket 仅本用户可连（0600）。',
   'set.agent.running': '运行中，{n} 把密钥可用',

@@ -50,6 +50,13 @@ export interface AppSettings {
    * 锁定即停止监听——agent 签名等价于「把私钥交给调用方」，不能比界面活得更久。
    */
   sshAgent: boolean;
+  /**
+   * 记录 Agent 身份：false（默认）= 不区分调用方。
+   * 令牌不写 actor，代理台账一律算本机操作者；设置页不列 Agent、审计页不给 Agent 筛选。
+   * true = 按 Agent 记录与展示（签发时把调用方写进令牌，可单独断开某个 Agent）。
+   * 身份只是标识不是认证：真正的隔离靠每个 Agent 用自己的令牌。
+   */
+  agentIdentity: boolean;
   /** 审计单文件上限（MB）：超过即轮转到 .1；1–100，默认 5 */
   auditMaxMB: number;
   /** 审计历史保留代数（0–10，默认 3；0 = 不留历史） */
@@ -69,6 +76,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   mcpFullTools: false,
   agentExposeSecrets: false,
   sshAgent: false,
+  agentIdentity: false,
   auditMaxMB: 5,
   auditKeepGenerations: 3,
   lang: 'zh-CN',
@@ -115,6 +123,7 @@ export class SettingsStore {
         mcpFullTools: normalizeBool(raw.mcpFullTools, DEFAULT_SETTINGS.mcpFullTools),
         agentExposeSecrets: normalizeBool(raw.agentExposeSecrets, DEFAULT_SETTINGS.agentExposeSecrets),
         sshAgent: normalizeBool(raw.sshAgent, DEFAULT_SETTINGS.sshAgent),
+        agentIdentity: normalizeBool(raw.agentIdentity, DEFAULT_SETTINGS.agentIdentity),
         auditMaxMB: clampRange(raw.auditMaxMB, 1, 100, DEFAULT_SETTINGS.auditMaxMB),
         auditKeepGenerations: clampRange(raw.auditKeepGenerations, 0, 10, DEFAULT_SETTINGS.auditKeepGenerations),
         lang: normalizeLang(raw.lang),
@@ -138,6 +147,7 @@ export class SettingsStore {
       mcpFullTools: normalizeBool(patch.mcpFullTools, cur.mcpFullTools),
       agentExposeSecrets: normalizeBool(patch.agentExposeSecrets, cur.agentExposeSecrets),
       sshAgent: normalizeBool(patch.sshAgent, cur.sshAgent),
+      agentIdentity: normalizeBool(patch.agentIdentity, cur.agentIdentity),
       auditMaxMB:
         patch.auditMaxMB === undefined ? cur.auditMaxMB : clampRange(patch.auditMaxMB, 1, 100, cur.auditMaxMB),
       auditKeepGenerations:
