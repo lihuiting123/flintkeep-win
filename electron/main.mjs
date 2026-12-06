@@ -9,7 +9,7 @@
  *
  * 正确做法：主进程只负责窗口，后端 server.ts 用独立子进程启动。
  */
-import { app, BrowserWindow, Tray, Menu, nativeImage, session, ipcMain, shell, clipboard } from 'electron';
+import { app, BrowserWindow, Tray, Menu, nativeImage, session, ipcMain, shell, clipboard, dialog } from 'electron';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { spawn } from 'child_process';
@@ -20,13 +20,15 @@ import { portOpen, cleanupStaleBackend } from './port-cleanup.mjs';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(__dirname, '..');
 const isDev = process.env.VITE_DEV === '1';
-const PORT = Number(process.env.PORT || 8787);
+/** 期望端口；若被别的软件占用，启动时会顺延到下一个空闲端口（见 pickFreePort） */
+const PREFERRED_PORT = Number(process.env.PORT || 8787);
+let PORT = PREFERRED_PORT;
 const UI_PORT = Number(process.env.UI_PORT || 8790);
 /** 设为 1 可保留端口上已有的后端（例如你自己在另一个终端跑着 npm run dev） */
 const KEEP_EXISTING = process.env.KEEP_EXISTING_BACKEND === '1';
 
 /** 应用页面 origin：dev 走 Vite，安装版走内置后端 */
-const appOrigin = isDev ? `http://127.0.0.1:${UI_PORT}` : `http://127.0.0.1:${PORT}`;
+const appOrigin = () => (isDev ? `http://127.0.0.1:${UI_PORT}` : `http://127.0.0.1:${PORT}`);
 
 /**
  * 只认精确 origin。
@@ -37,7 +39,7 @@ const appOrigin = isDev ? `http://127.0.0.1:${UI_PORT}` : `http://127.0.0.1:${PO
  */
 function isAppOrigin(rawUrl) {
   try {
-    return new URL(String(rawUrl || '')).origin === appOrigin;
+    return new URL(String(rawUrl || '')).origin === appOrigin();
   } catch {
     return false;
   }
@@ -186,6 +188,8 @@ let vaultLocked = true;
 /** 「运行工作台」托盘菜单快照：只在状态变化时重建菜单，避免菜单正打开时闪烁/被关掉 */
 let projectItems = [];
 let projectSnapshot = '';
+/** 首选端口被外部程序占用而顺延时的原始端口；0 表示没顺延 */
+let portFallbackFrom = 0;
 
 /**
  * 单实例锁：重复启动只唤醒已有窗口，不再开第二套窗口。
@@ -252,6 +256,18 @@ function waitPort(port, host = '127.0.0.1', timeoutMs = 60000) {
     };
     tryOnce();
   });
+}
+
+/**
+ * 从首选端口往后找第一个空闲端口（最多试 20 个）。
+ * 用「连不连得上」判断，不依赖 netstat：其它服务连不上就是空闲，够用。
+ */
+async function pickFreePort(preferred, span = 20) {
+  const last = Math.min(preferred + span, 65535);
+  for (let p = preferred + 1; p <= last; p += 1) {
+    if (!(await portOpen(p))) return p;
+  }
+  return null;
 }
 
 /**
@@ -496,7 +512,7 @@ function createWindow() {
   try {
     session.defaultSession.setPermissionRequestHandler((_wc, _permission, cb) => cb(false));
   } catch { /* 旧版本 Electron 忽略 */ }
-  win.loadURL(appOrigin);
+  win.loadURL(appOrigin());
   if (isDev) win.webContents.openDevTools({ mode: 'detach' });
   // 关窗行为：后台常驻（藏窗口留托盘）或退出程序，由设置页决定
   win.on('close', (e) => {
@@ -525,7 +541,20 @@ app.whenReady().then(async () => {
     if (r.cleaned) console.log(`[electron] 已清理残留后端 (PID ${r.pid})，将启动全新后端。`);
     else if (r.pid && r.reason.includes('非本应用')) {
       console.warn(`[electron] ${r.reason}，不处理。`);
-      console.warn(`[electron] 如需保留它，请用其它端口：set PORT=8799 && npm run desktop`);
+    }
+  }
+
+  // 端口仍被占且不是我们的后端 → 绝不能复用：那会把对方服务的响应直接当成自己的界面
+  // （真实案例：用户机器上有个 python 服务占了 8787，打开应用满屏 {"error":{"message":"not found"}}）
+  if (!KEEP_EXISTING && (await portOpen(PORT))) {
+    const taken = PORT;
+    const free = await pickFreePort(taken);
+    if (free && free !== taken) {
+      PORT = free;
+      portFallbackFrom = taken;
+      console.warn(`[electron] 端口 ${taken} 被其他程序占用，已改用 ${PORT}。`);
+    } else {
+      console.warn(`[electron] 端口 ${taken} 被占用且找不到空闲端口，将复用现有后端。`);
     }
   }
 
@@ -533,7 +562,7 @@ app.whenReady().then(async () => {
     // 走到这里说明端口仍被占：要么是被别的软件占，要么是旧进程没杀掉
     console.warn(`[electron] 端口 ${PORT} 仍被占用，将复用现有后端。`);
     console.warn('[electron] 若刚改过后端代码，新代码可能不会生效。');
-    console.warn('[electron] 可手动清理：netstat -ano | findstr :8787  →  taskkill /PID <PID> /F /T');
+    console.warn(`[electron] 可手动清理：netstat -ano | findstr :${PORT}  →  taskkill /PID <PID> /F /T`);
   } else {
     startServer();
     try {
@@ -545,6 +574,28 @@ app.whenReady().then(async () => {
   registerIpc();
   createWindow();
   createTray();
+  // 端口顺延过一次就明说，别让用户以为程序坏了
+  if (portFallbackFrom) {
+    const from = portFallbackFrom;
+    const to = PORT;
+    let notified = false;
+    const notify = () => {
+      if (notified) return;
+      notified = true;
+      // 不挂父窗口：窗口还没显示/被最小化时，子窗口对话框可能压根不出现
+      dialog.showMessageBox({
+        type: 'info',
+        title: '端口被占用',
+        message: `端口 ${from} 被其他程序占用`,
+        detail: `FlintKeep 已改用 ${to} 端口启动，功能不受影响。\n\n如果占端口的程序不再需要，关掉它下次就会回到 ${from}。`,
+        buttons: ['知道了'],
+        noLink: true,
+      }).catch(() => {});
+    };
+    // ready-to-show 可能已经错过，did-finish-load 兜底；两个都挂，notified 保证只弹一次
+    win.once('ready-to-show', () => setTimeout(notify, 600));
+    win.webContents.once('did-finish-load', () => setTimeout(notify, 600));
+  }
   // 托盘状态与设置的轮询：状态变了重建菜单，设置变了改变关窗行为
   setInterval(() => {
     refreshLockState().catch(() => {});
