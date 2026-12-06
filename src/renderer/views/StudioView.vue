@@ -215,7 +215,11 @@ function localConsoleBox() {
     <text class="screen-text" x="976" y="206" font-size="9.5">CPU ${cpu != null ? Math.round(cpu) + '%' : '—'}</text>
     <text class="screen-text" x="976" y="223" font-size="9.5">MEM ${mem != null ? mem + '%' : '—'}</text>
     <text class="screen-text" x="976" y="240" font-size="9">${esc(clip(sys.value?.hostname || tr('studio.localHost'), 14))}</text>`;
-  const ports = ['API :8787', 'UI :8790', 'PROXY :8788', 'SSH :8789'];
+  // 端口不能写死：API 端口被占用时主进程会顺延（8788、8789…），面板跟着实际值显示。
+  // 开发态窗口是 Vite(8790) 通过代理转 /api，location.port 拿到的是 8790，所以按 dev 区分。
+  const apiPort = import.meta.env.DEV ? 8787 : Number(location.port) || 8787;
+  // MCP 是 stdio（由客户端拉起子进程，走 stdin/stdout），本来就没有端口，别在这编一个。
+  const ports = [`API :${apiPort}`, `PROXY :${apiPort + 1}`, 'SSH :8789', 'MCP :stdio'];
   for (let i = 0; i < 4; i++) {
     const y = 272 + i * 31;
     s += `<rect class="room-spine-unit" x="967" y="${y}" width="90" height="24" rx="2"/><circle class="status-led" cx="977" cy="${y + 12}" r="2.5" fill="var(--ok)" style="color:var(--ok)"/><text class="room-spine-text" x="987" y="${y + 16}" font-size="9">${ports[i]}</text>`;

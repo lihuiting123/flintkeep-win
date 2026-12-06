@@ -541,7 +541,8 @@ function cmdToken(v: Vault, dataDir: string, parsed: Parsed, json: boolean) {
     emit(`  ${token}`);
     emit('');
     emit('这串只显示这一次。它不含解密能力，只能换短期代理/SSH 凭据：');
-    emit(`  curl -s -X POST http://127.0.0.1:8787/api/access-token/exchange \\`);
+    // 端口跟着后端实际值走：安装版被占用时会顺延，写死 8787 会给出连不上的示例
+    emit(`  curl -s -X POST http://127.0.0.1:${Number(process.env.PORT || 8787)}/api/access-token/exchange \\`);
     emit(`       -H 'Content-Type: application/json' \\`);
     emit(`       -d '{"token":"${token.slice(0, 12)}…","target":"server:1","action":"ssh"}'`);
     return;
